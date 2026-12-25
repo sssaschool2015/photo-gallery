@@ -43,10 +43,14 @@ import {
   createSubmissionInCloud,
   deleteAlbumInCloud,
   deleteStoryInCloud,
+  refreshAuthUser,
+  registerWithEmailAndPassword,
   rejectSubmissionInCloud,
+  resendVerificationEmail,
   saveSettingsToCloud,
   seedStarterGalleryToCloud,
-  signInWithGoogle,
+  sendPasswordResetForId,
+  signInWithIdAndPassword,
   signOutAccount,
   subscribeAdminSubmissions,
   subscribeAuth,
@@ -314,15 +318,42 @@ export default function App() {
     setSubmissionOpen(true);
   };
 
-  const handleGoogleSignIn = async (): Promise<{ ok: true } | { ok: false; error: string }> => {
-    const result = await signInWithGoogle();
+  const handlePasswordSignIn = async (
+    id: string,
+    password: string
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const result = await signInWithIdAndPassword(id, password);
     if (!result.ok) return result;
+    setAuthUser(result.user);
     const host = await checkIsHostAdmin(result.user);
     setIsHostAdmin(host);
     if (host) {
       showToast('Signed in to Host Mode');
     }
     return { ok: true };
+  };
+
+  const handleRegisterAccount = async (
+    email: string,
+    password: string
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const result = await registerWithEmailAndPassword(email, password);
+    if (!result.ok) return result;
+    setAuthUser(result.user);
+    setIsHostAdmin(false);
+    return { ok: true };
+  };
+
+  const handleRefreshVerification = async (): Promise<boolean> => {
+    const refreshed = await refreshAuthUser();
+    setAuthUser(refreshed);
+    if (refreshed?.emailVerified) {
+      const host = await checkIsHostAdmin(refreshed);
+      setIsHostAdmin(host);
+      showToast(host ? 'Email verified — Host Mode unlocked' : 'Email verified');
+      return true;
+    }
+    return false;
   };
 
   const handleSignOut = async () => {
@@ -351,7 +382,7 @@ export default function App() {
   };
 
   const handleSubmitCloud = async (draft: CreateSubmissionDraft) => {
-    if (!authUser) throw new Error('Please sign in with Google to submit.');
+    if (!authUser) throw new Error('Please sign in to submit.');
     await createSubmissionInCloud(draft, authUser.uid);
     showToast('Submission sent for host approval');
   };
@@ -697,8 +728,13 @@ export default function App() {
         initialAlbumId={submissionAlbumId}
         albums={albums}
         isSignedIn={Boolean(authUser)}
+        isEmailVerified={Boolean(authUser?.emailVerified)}
         userEmail={authUser?.email || null}
-        onGoogleSignIn={handleGoogleSignIn}
+        onPasswordSignIn={handlePasswordSignIn}
+        onRegisterAccount={handleRegisterAccount}
+        onResendVerification={resendVerificationEmail}
+        onRefreshVerification={handleRefreshVerification}
+        onSignOut={handleSignOut}
         onClose={() => setSubmissionOpen(false)}
         onSubmitCloud={handleSubmitCloud}
       />
@@ -707,6 +743,7 @@ export default function App() {
       <AdminModal
         isOpen={adminModalOpen}
         isSignedIn={Boolean(authUser)}
+        isEmailVerified={Boolean(authUser?.emailVerified)}
         userEmail={authUser?.email || null}
         isHostAdmin={isHostAdmin}
         isCloudSeeded={isCloudSeeded}
@@ -714,7 +751,10 @@ export default function App() {
         stories={stories}
         albums={albums}
         onClose={() => setAdminModalOpen(false)}
-        onGoogleSignIn={handleGoogleSignIn}
+        onPasswordSignIn={handlePasswordSignIn}
+        onSendPasswordReset={sendPasswordResetForId}
+        onResendVerification={resendVerificationEmail}
+        onRefreshVerification={handleRefreshVerification}
         onSignOut={handleSignOut}
         onSeedCloud={handleSeedCloud}
         onApproveSubmission={handleApproveSubmission}

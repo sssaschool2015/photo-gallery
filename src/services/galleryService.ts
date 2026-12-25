@@ -1,7 +1,10 @@
 import {
   type User,
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
-  signInWithPopup,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth';
 import {
@@ -29,11 +32,16 @@ import {
   OperationType,
   auth,
   db,
-  googleProvider,
   handleFirestoreError,
   storage,
   testConnection,
 } from '../firebase';
+import {
+  mapAuthErrorMessage,
+  resolveLoginEmail,
+  validateSignInCredentials,
+  validateSignUpCredentials,
+} from '../utils/authHelpers';
 import type {
   Album,
   AlbumPhotoItem,
@@ -84,26 +92,99 @@ export function subscribeAuth(callback: (user: User | null) => void): () => void
   return onAuthStateChanged(auth, callback);
 }
 
-export async function signInWithGoogle(): Promise<
-  { ok: true; user: User } | { ok: false; error: string }
-> {
+export async function signInWithIdAndPassword(
+  rawId: string,
+  password: string
+): Promise<{ ok: true; user: User } | { ok: false; error: string }> {
+  const checked = validateSignInCredentials(rawId, password, HOST_EMAIL);
+  if (!checked.ok) {
+    return checked;
+  }
   try {
-    const result = await signInWithPopup(auth, googleProvider);
+    const result = await signInWithEmailAndPassword(auth, checked.email, password);
     return { ok: true, user: result.user };
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
-    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-      return { ok: false, error: 'Sign-in was cancelled.' };
-    }
-    if (code === 'auth/popup-blocked') {
-      return {
-        ok: false,
-        error: 'Popup was blocked by the browser. Please allow popups and try again.',
-      };
-    }
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Unable to sign in with Google right now.',
+      error: mapAuthErrorMessage(
+        code,
+        err instanceof Error ? err.message : 'Unable to sign in right now.'
+      ),
+    };
+  }
+}
+
+export async function registerWithEmailAndPassword(
+  rawEmail: string,
+  password: string
+): Promise<{ ok: true; user: User } | { ok: false; error: string }> {
+  const checked = validateSignUpCredentials(rawEmail, password);
+  if (!checked.ok) {
+    return checked;
+  }
+  try {
+    const result = await createUserWithEmailAndPassword(auth, checked.email, password);
+    try {
+      await sendEmailVerification(result.user);
+    } catch {
+      // Allow account creation to succeed even if verification email is rate-limited
+    }
+    return { ok: true, user: result.user };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    return {
+      ok: false,
+      error: mapAuthErrorMessage(
+        code,
+        err instanceof Error ? err.message : 'Unable to create account right now.'
+      ),
+    };
+  }
+}
+
+export async function resendVerificationEmail(): Promise<
+  { ok: true } | { ok: false; error: string }
+> {
+  const user = auth.currentUser;
+  if (!user) {
+    return { ok: false, error: 'Please sign in first.' };
+  }
+  try {
+    await sendEmailVerification(user);
+    return { ok: true };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    return {
+      ok: false,
+      error: mapAuthErrorMessage(code, 'Could not send verification email right now.'),
+    };
+  }
+}
+
+export async function refreshAuthUser(): Promise<User | null> {
+  const user = auth.currentUser;
+  if (!user) return null;
+  await user.reload();
+  await user.getIdToken(true);
+  return auth.currentUser;
+}
+
+export async function sendPasswordResetForId(
+  rawId: string
+): Promise<{ ok: true; email: string } | { ok: false; error: string }> {
+  const email = resolveLoginEmail(rawId, HOST_EMAIL);
+  if (!email) {
+    return { ok: false, error: 'Enter "sai anandam" or a valid email address first.' };
+  }
+  try {
+    await sendPasswordResetEmail(auth, email);
+    return { ok: true, email };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    return {
+      ok: false,
+      error: mapAuthErrorMessage(code, 'Could not send password reset email right now.'),
     };
   }
 }
@@ -168,7 +249,7 @@ export async function uploadGalleryImage(
   folder: 'stories' | 'albums' | 'covers' | 'submissions'
 ): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
   if (!auth.currentUser) {
-    return { ok: false, error: 'Please sign in with Google before uploading images.' };
+    return { ok: false, error: 'Please sign in before uploading images.' };
   }
   try {
     const blob = await compressFileToJpegBlob(file);

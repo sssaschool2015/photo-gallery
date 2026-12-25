@@ -2,22 +2,28 @@ import React, { useState } from 'react';
 import {
   Check,
   CloudUpload,
+  Eye,
+  EyeOff,
   FolderPlus,
   ImagePlus,
   LogOut,
+  MailCheck,
   Pencil,
+  RefreshCw,
   ShieldCheck,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react';
 import { HOST_EMAIL } from '../firebase';
+import { HOST_ID_ALIAS } from '../utils/authHelpers';
 import type { Album, PendingSubmission, Story } from '../types/gallery';
 import { SafeImage, SchoolLogo } from './SchoolLogo';
 
 interface AdminModalProps {
   isOpen: boolean;
   isSignedIn: boolean;
+  isEmailVerified: boolean;
   userEmail: string | null;
   isHostAdmin: boolean;
   isCloudSeeded: boolean;
@@ -25,7 +31,15 @@ interface AdminModalProps {
   stories: Story[];
   albums: Album[];
   onClose: () => void;
-  onGoogleSignIn: () => Promise<{ ok: true } | { ok: false; error: string }>;
+  onPasswordSignIn: (
+    id: string,
+    password: string
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onSendPasswordReset: (
+    id: string
+  ) => Promise<{ ok: true; email: string } | { ok: false; error: string }>;
+  onResendVerification: () => Promise<{ ok: true } | { ok: false; error: string }>;
+  onRefreshVerification: () => Promise<boolean>;
   onSignOut: () => Promise<void>;
   onSeedCloud: () => Promise<void>;
   onApproveSubmission: (sub: PendingSubmission) => Promise<void>;
@@ -41,6 +55,7 @@ interface AdminModalProps {
 export function AdminModal({
   isOpen,
   isSignedIn,
+  isEmailVerified,
   userEmail,
   isHostAdmin,
   isCloudSeeded,
@@ -48,7 +63,10 @@ export function AdminModal({
   stories,
   albums,
   onClose,
-  onGoogleSignIn,
+  onPasswordSignIn,
+  onSendPasswordReset,
+  onResendVerification,
+  onRefreshVerification,
   onSignOut,
   onSeedCloud,
   onApproveSubmission,
@@ -60,7 +78,11 @@ export function AdminModal({
   onNewAlbum,
   onDeleteAlbum,
 }: AdminModalProps) {
+  const [loginId, setLoginId] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authInfo, setAuthInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [activeAdminTab, setActiveAdminTab] = useState<'queue' | 'stories' | 'albums'>('queue');
@@ -69,13 +91,63 @@ export function AdminModal({
 
   const pendingItems = submissions.filter((s) => s.status === 'pending');
 
-  const handleSignIn = async () => {
+  const handleSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
     setAuthError(null);
+    setAuthInfo(null);
     setBusy(true);
     try {
-      const result = await onGoogleSignIn();
+      const result = await onPasswordSignIn(loginId, password);
       if (!result.ok) {
         setAuthError(result.error);
+      } else {
+        setPassword('');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    setAuthError(null);
+    setAuthInfo(null);
+    setBusy(true);
+    try {
+      const result = await onSendPasswordReset(loginId);
+      if (!result.ok) {
+        setAuthError(result.error);
+      } else {
+        setAuthInfo(`Password reset link sent to ${result.email}. Check your inbox.`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResend = async () => {
+    setAuthError(null);
+    setAuthInfo(null);
+    setBusy(true);
+    try {
+      const result = await onResendVerification();
+      if (!result.ok) {
+        setAuthError(result.error);
+      } else {
+        setAuthInfo(`Verification email sent to ${userEmail || HOST_EMAIL}.`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRefreshVerified = async () => {
+    setAuthError(null);
+    setAuthInfo(null);
+    setBusy(true);
+    try {
+      const verified = await onRefreshVerification();
+      if (!verified) {
+        setAuthInfo('Still awaiting verification. Click the link in your email, then try again.');
       }
     } finally {
       setBusy(false);
@@ -144,25 +216,139 @@ export function AdminModal({
             </p>
           )}
 
+          {authInfo && (
+            <p
+              role="status"
+              className="px-3.5 py-2.5 rounded-xl bg-[#F0FDFA] border border-[#99F6E4] text-xs font-medium text-[#0F766E]"
+            >
+              {authInfo}
+            </p>
+          )}
+
           {!isSignedIn ? (
-            <div className="space-y-5 text-center py-2">
-              <SchoolLogo className="w-12 h-12 mx-auto" />
-              <div className="space-y-1.5">
+            <form onSubmit={handleSignIn} className="space-y-4 py-1" noValidate>
+              <div className="text-center space-y-1.5">
+                <SchoolLogo className="w-12 h-12 mx-auto" />
                 <h2 className="font-display text-3xl font-semibold text-[#1B2A49]">
                   Host Sign In
                 </h2>
                 <p className="text-xs sm:text-sm text-[#1B2A49]/65 max-w-xs mx-auto leading-relaxed">
-                  Sign in with your school host Google account to edit every photo, story, album, theme, and review parent submissions across all devices.
+                  Enter ID <strong className="text-[#1B2A49]">{HOST_ID_ALIAS}</strong> or your host email and password to manage the gallery.
                 </p>
+              </div>
+
+              <div className="space-y-3 text-left">
+                <div>
+                  <label
+                    htmlFor="host-login-id"
+                    className="block text-xs font-medium text-[#1B2A49] mb-1"
+                  >
+                    Host ID or Email
+                  </label>
+                  <input
+                    id="host-login-id"
+                    type="text"
+                    autoComplete="username"
+                    value={loginId}
+                    onChange={(e) => setLoginId(e.target.value)}
+                    placeholder={`${HOST_ID_ALIAS} or ${HOST_EMAIL}`}
+                    className="w-full h-11 px-3.5 text-base sm:text-sm rounded-xl border border-[#1B2A49]/20 bg-[#FDFBF7] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label
+                      htmlFor="host-login-password"
+                      className="block text-xs font-medium text-[#1B2A49]"
+                    >
+                      Password
+                    </label>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handlePasswordReset}
+                      className="text-[11px] font-semibold text-[#0F766E] hover:underline disabled:opacity-50"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      id="host-login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      className="w-full h-11 pl-3.5 pr-11 text-base sm:text-sm rounded-xl border border-[#1B2A49]/20 bg-[#FDFBF7] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-[#1B2A49]/60 hover:text-[#1B2A49]"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full h-12 rounded-xl bg-[#1B2A49] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#273B63] transition-colors disabled:opacity-60"
+              >
+                <ShieldCheck className="w-4 h-4 text-[#F5A623]" />
+                <span>{busy ? 'Signing in...' : 'Sign In'}</span>
+              </button>
+            </form>
+          ) : !isEmailVerified ? (
+            <div className="space-y-4 text-center py-3">
+              <div className="w-12 h-12 rounded-full bg-[#FAF6EE] flex items-center justify-center mx-auto">
+                <MailCheck className="w-6 h-6 text-[#0F766E]" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="font-display text-2xl font-semibold text-[#1B2A49]">
+                  Verify Your Email
+                </h2>
+                <p className="text-xs sm:text-sm text-[#1B2A49]/70 leading-relaxed">
+                  Signed in as <strong className="text-[#1B2A49]">{userEmail}</strong>. For database security, verify this email address from your inbox to unlock editing.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleResend}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#115E59] disabled:opacity-60"
+                >
+                  <MailCheck className="w-4 h-4" />
+                  <span>Send Verification Email</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleRefreshVerified}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-xl border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] hover:bg-[#FDFBF7] disabled:opacity-60"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>I&apos;ve Verified</span>
+                </button>
               </div>
               <button
                 type="button"
                 disabled={busy}
-                onClick={handleSignIn}
-                className="w-full h-12 rounded-xl bg-[#1B2A49] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#273B63] transition-colors disabled:opacity-60"
+                onClick={handleLogout}
+                className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#1B2A49]/65 hover:text-[#1B2A49]"
               >
-                <ShieldCheck className="w-4 h-4 text-[#F5A623]" />
-                <span>{busy ? 'Opening Google Sign-In...' : 'Sign in with Google'}</span>
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
               </button>
             </div>
           ) : !isHostAdmin ? (
