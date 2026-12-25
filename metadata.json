@@ -1,0 +1,6 @@
+{
+  "name": "Sai Anandam School Photo",
+  "description": "Digital Memories & Character Journey gallery for Sri Sathya Sai Anandam School, Daruthenga, Bhubaneswar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
