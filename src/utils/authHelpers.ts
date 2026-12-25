@@ -85,6 +85,14 @@ export function mapAuthErrorMessage(code: string, fallback?: string): string {
       return 'Network error. Please check your internet connection and try again.';
     case 'auth/user-disabled':
       return 'This account has been disabled. Please contact the school administrator.';
+    case 'auth/popup-closed-by-user':
+      return 'Google sign-in popup was closed before completing. Please try again.';
+    case 'auth/cancelled-popup-request':
+      return 'Sign-in was cancelled. Please tap Continue with Google again.';
+    case 'auth/popup-blocked':
+      return 'Pop-up was blocked by your browser. Please allow pop-ups for this site and try again.';
+    case 'auth/unauthorized-domain':
+      return 'This domain is not yet authorized in Firebase Console → Authentication → Settings → Authorized domains.';
     default:
       return fallback || 'Unable to sign in right now. Please try again.';
   }

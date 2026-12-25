@@ -1,10 +1,12 @@
 import {
+  GoogleAuthProvider,
   type User,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
 } from 'firebase/auth';
 import {
@@ -90,6 +92,26 @@ export interface CreateSubmissionDraft {
 export function subscribeAuth(callback: (user: User | null) => void): () => void {
   testConnection();
   return onAuthStateChanged(auth, callback);
+}
+
+export async function signInWithGoogle(): Promise<
+  { ok: true; user: User } | { ok: false; error: string }
+> {
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const result = await signInWithPopup(auth, provider);
+    return { ok: true, user: result.user };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    return {
+      ok: false,
+      error: mapAuthErrorMessage(
+        code,
+        err instanceof Error ? err.message : 'Unable to sign in with Google right now.'
+      ),
+    };
+  }
 }
 
 export async function signInWithIdAndPassword(
@@ -250,6 +272,13 @@ export async function uploadGalleryImage(
 ): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
   if (!auth.currentUser) {
     return { ok: false, error: 'Please sign in before uploading images.' };
+  }
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+  if (!allowedTypes.includes(file.type)) {
+    return { ok: false, error: 'Please choose a JPG, PNG, or WebP image file.' };
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    return { ok: false, error: 'Please choose an image smaller than 15 MB.' };
   }
   try {
     const blob = await compressFileToJpegBlob(file);
@@ -501,6 +530,9 @@ export async function updateStoryInCloud(
       createdAt: current.createdAt || serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    if (current.albumId && !story.albumId) {
+      payload.albumId = '';
+    }
     await updateDoc(refDoc, payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

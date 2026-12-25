@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   AddThemeModal,
   type EditablePhotoContext,
@@ -24,9 +25,43 @@ import { TermJourneyView } from './components/TermJourneyView';
 import {
   ACADEMIC_YEARS,
   CHARACTER_VALUES,
+  DEFAULT_THEMES,
+  INITIAL_ALBUMS,
+  INITIAL_MILESTONES,
+  INITIAL_STORIES,
   SCHOOL_INFO,
   STORY_HIGHLIGHTS,
 } from './data/schoolData';
+import { HOST_EMAIL } from './firebase';
+import {
+  type CloudSettings,
+  type CreateSubmissionDraft,
+  approveSubmissionInCloud,
+  checkIsHostAdmin,
+  createAlbumInCloud,
+  createStoryInCloud,
+  createSubmissionInCloud,
+  deleteAlbumInCloud,
+  deleteStoryInCloud,
+  refreshAuthUser,
+  registerWithEmailAndPassword,
+  rejectSubmissionInCloud,
+  resendVerificationEmail,
+  saveSettingsToCloud,
+  seedStarterGalleryToCloud,
+  sendPasswordResetForId,
+  signInWithGoogle,
+  signInWithIdAndPassword,
+  signOutAccount,
+  subscribeAdminSubmissions,
+  subscribeAuth,
+  subscribePublicAlbums,
+  subscribePublicSettings,
+  subscribePublicStories,
+  updateAlbumInCloud,
+  updateStoryInCloud,
+  updateStoryReactionInCloud,
+} from './services/galleryService';
 import type {
   Album,
   CharacterValueId,
@@ -41,33 +76,34 @@ import type {
   SubmissionKind,
 } from './types/gallery';
 import { DEFAULT_FILTERS, filterStories } from './utils/galleryLogic';
-import {
-  type CreateSubmissionInput,
-  type LocalGalleryState,
-  addLocalTheme,
-  approveLocalSubmission,
-  claimLocalAdmin,
-  createLocalSubmission,
-  deleteLocalStory,
-  getPendingCount,
-  loadGalleryState,
-  rejectLocalSubmission,
-  saveGalleryState,
-  toggleLocalReaction,
-  updateLocalSchoolCover,
-  verifyLocalAdminLogin,
-} from './utils/localGalleryStore';
 
 const SAVED_STORAGE_KEY = 'sai_anandam_saved_stories_v1';
 const REACTIONS_STORAGE_KEY = 'sai_anandam_reactions_v1';
 
+function extractFriendlyError(err: unknown, fallback: string): string {
+  const msg = err instanceof Error ? err.message : fallback;
+  try {
+    const parsed = JSON.parse(msg) as { error?: string };
+    return parsed.error || fallback;
+  } catch {
+    return msg || fallback;
+  }
+}
+
 export default function App() {
   const [activeNav, setActiveNav] = useState<NavSection>('home');
 
-  // Direct local gallery state (zero email verification or external auth setup)
-  const [galleryState, setGalleryState] = useState<LocalGalleryState>(() => loadGalleryState());
-  const [hostSessionId, setHostSessionId] = useState<string | null>(null);
-  const isHostAdmin = hostSessionId !== null;
+  // Firebase Auth & Host state
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isHostAdmin, setIsHostAdmin] = useState(false);
+  const closeAdminOnSignInRef = useRef(false);
+
+  // Live Firestore collections (fall back smoothly to bundled showcase before host seeds cloud)
+  const [cloudSettings, setCloudSettings] = useState<CloudSettings | null>(null);
+  const [cloudStories, setCloudStories] = useState<Story[]>([]);
+  const [cloudAlbums, setCloudAlbums] = useState<Album[]>([]);
+  const [submissions, setSubmissions] = useState<PendingSubmission[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Per-browser saved stories and reaction toggles
@@ -127,19 +163,62 @@ export default function App() {
     setToastMessage(msg);
     window.setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    }, 3600);
   }, []);
 
-  const persistState = useCallback(
-    (next: LocalGalleryState) => {
-      setGalleryState(next);
-      const res = saveGalleryState(next);
-      if (!res.ok && res.error) {
-        showToast(res.error);
+  // Auth listener
+  useEffect(() => {
+    const unsubscribe = subscribeAuth(async (user) => {
+      setAuthUser(user);
+      if (user && user.emailVerified) {
+        const host = await checkIsHostAdmin(user);
+        setIsHostAdmin(host);
+        if (host && closeAdminOnSignInRef.current) {
+          closeAdminOnSignInRef.current = false;
+          setAdminModalOpen(false);
+          showToast('Signed in to Host Mode');
+        }
+      } else {
+        setIsHostAdmin(false);
       }
-    },
-    [showToast]
-  );
+      setAuthReady(true);
+    });
+    return () => unsubscribe();
+  }, [showToast]);
+
+  // Public Firestore real-time listeners (zero PII, safe for all visitors)
+  useEffect(() => {
+    const unsubSettings = subscribePublicSettings(
+      (settings) => setCloudSettings(settings),
+      (err) => showToast(extractFriendlyError(err, 'Unable to sync school settings.'))
+    );
+    const unsubStories = subscribePublicStories(
+      (list) => setCloudStories(list),
+      (err) => showToast(extractFriendlyError(err, 'Unable to sync stories.'))
+    );
+    const unsubAlbums = subscribePublicAlbums(
+      (list) => setCloudAlbums(list),
+      (err) => showToast(extractFriendlyError(err, 'Unable to sync albums.'))
+    );
+    return () => {
+      unsubSettings();
+      unsubStories();
+      unsubAlbums();
+    };
+  }, [showToast]);
+
+  // Admin-only submissions queue listener (strictly gated so visitors never trigger PERMISSION_DENIED)
+  useEffect(() => {
+    if (!authReady || !isHostAdmin) {
+      setSubmissions([]);
+      return;
+    }
+    const unsub = subscribeAdminSubmissions(
+      (list) => setSubmissions(list),
+      (err) => showToast(extractFriendlyError(err, 'Unable to load visitor requests.'))
+    );
+    return () => unsub();
+  }, [authReady, isHostAdmin, showToast]);
 
   useEffect(() => {
     try {
@@ -157,10 +236,24 @@ export default function App() {
     }
   }, [userReactionsMap]);
 
-  const { stories, albums, milestones, themes, schoolCoverUrl, submissions, adminCredential } =
-    galleryState;
+  const cloudHasData = Boolean(
+    cloudSettings?.seeded || cloudStories.length > 0 || cloudAlbums.length > 0
+  );
 
-  const pendingCount = useMemo(() => getPendingCount(galleryState), [galleryState]);
+  // Display live cloud data once seeded/populated; otherwise fall back cleanly to bundled starter gallery
+  const stories = cloudHasData ? cloudStories : INITIAL_STORIES;
+  const albums = cloudHasData ? cloudAlbums : INITIAL_ALBUMS;
+  const themes =
+    cloudSettings && cloudSettings.themes.length > 0 ? cloudSettings.themes : DEFAULT_THEMES;
+  const schoolCoverUrl = cloudSettings?.schoolCoverUrl || SCHOOL_INFO.campusImage;
+  const milestones = INITIAL_MILESTONES;
+
+  const isVerifiedUser = Boolean(authUser?.emailVerified);
+
+  const pendingCount = useMemo(
+    () => submissions.filter((s) => s.status === 'pending').length,
+    [submissions]
+  );
 
   const availableYears = useMemo(() => {
     const yearSet = new Set<string>(ACADEMIC_YEARS);
@@ -194,7 +287,7 @@ export default function App() {
     );
   };
 
-  const handleReact = (storyId: string, reaction: ReactionKey) => {
+  const handleReact = async (storyId: string, reaction: ReactionKey) => {
     const currentlyActive = Boolean(userReactionsMap[storyId]?.[reaction]);
     setUserReactionsMap((prev) => ({
       ...prev,
@@ -203,7 +296,15 @@ export default function App() {
         [reaction]: !currentlyActive,
       },
     }));
-    persistState(toggleLocalReaction(galleryState, storyId, reaction, currentlyActive));
+
+    const cloudStory = cloudStories.find((s) => s.id === storyId);
+    if (cloudStory && authUser?.emailVerified) {
+      try {
+        await updateStoryReactionInCloud(cloudStory, reaction, currentlyActive);
+      } catch (err) {
+        showToast(extractFriendlyError(err, 'Could not sync reaction.'));
+      }
+    }
   };
 
   const handleOpenComposer = (kind: SubmissionKind, albumId?: string) => {
@@ -212,33 +313,57 @@ export default function App() {
     setSubmissionOpen(true);
   };
 
-  const handleSetupHost = async (
-    id: string,
-    password: string
-  ): Promise<{ ok: true } | { ok: false; error: string }> => {
-    const res = await claimLocalAdmin(galleryState, id, password);
-    if (!res.ok) return res;
-    persistState(res.state);
-    setHostSessionId(res.adminId);
-    setAdminModalOpen(false);
-    showToast('Host login saved — Host Mode active');
+  const handleSignInGoogle = async (): Promise<
+    { ok: true } | { ok: false; error: string }
+  > => {
+    closeAdminOnSignInRef.current = adminModalOpen;
+    const res = await signInWithGoogle();
+    if (!res.ok) {
+      closeAdminOnSignInRef.current = false;
+      return res;
+    }
     return { ok: true };
   };
 
-  const handleHostSignIn = async (
+  const handleSignInEmail = async (
     id: string,
     password: string
   ): Promise<{ ok: true } | { ok: false; error: string }> => {
-    const res = await verifyLocalAdminLogin(galleryState, id, password);
-    if (!res.ok) return res;
-    setHostSessionId(res.adminId);
-    setAdminModalOpen(false);
-    showToast('Signed in to Host Mode');
+    closeAdminOnSignInRef.current = adminModalOpen;
+    const res = await signInWithIdAndPassword(id, password);
+    if (!res.ok) {
+      closeAdminOnSignInRef.current = false;
+      return res;
+    }
     return { ok: true };
   };
 
-  const handleSignOut = () => {
-    setHostSessionId(null);
+  const handleRegisterEmail = async (
+    email: string,
+    password: string
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const res = await registerWithEmailAndPassword(email, password);
+    if (!res.ok) return res;
+    return { ok: true };
+  };
+
+  const handleRefreshAuth = async () => {
+    const refreshed = await refreshAuthUser();
+    setAuthUser(refreshed ? ({ ...refreshed } as User) : null);
+    if (refreshed?.emailVerified) {
+      const host = await checkIsHostAdmin(refreshed);
+      setIsHostAdmin(host);
+      if (host && adminModalOpen) {
+        setAdminModalOpen(false);
+        showToast('Signed in to Host Mode');
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOutAccount();
+    setIsHostAdmin(false);
+    setSubmissions([]);
     setEditingAlbum(null);
     setCreatingAlbum(false);
     setEditingStory(null);
@@ -249,142 +374,152 @@ export default function App() {
     showToast('Signed out');
   };
 
-  const handleSubmitContribution = async (draft: CreateSubmissionInput) => {
-    const res = createLocalSubmission(galleryState, draft);
-    if (!res.ok) {
-      throw new Error(res.error);
+  const handleSeedStarterGallery = async () => {
+    if (!authUser) throw new Error('Sign in as host first.');
+    await seedStarterGalleryToCloud(authUser.uid);
+    showToast('Starter gallery published to the live cloud');
+  };
+
+  const handleSubmitContribution = async (draft: CreateSubmissionDraft) => {
+    if (!authUser || !authUser.emailVerified) {
+      throw new Error('Please sign in with Google to submit your request.');
     }
-    persistState(res.state);
-    showToast('Submission sent for host approval');
+    await createSubmissionInCloud(draft, authUser.uid);
+    showToast('Request sent to the school host queue');
   };
 
   const handleApproveSubmission = async (sub: PendingSubmission) => {
-    const res = approveLocalSubmission(galleryState, sub.id);
-    if (!res.ok) {
-      showToast(res.error);
-      return;
-    }
-    persistState(res.state);
-    showToast('Submission approved and published');
+    if (!authUser) throw new Error('Sign in as host first.');
+    await approveSubmissionInCloud(sub, albums, authUser.uid);
+    showToast('Submission approved and published live');
   };
 
   const handleRejectSubmission = async (id: string) => {
-    const res = rejectLocalSubmission(galleryState, id);
-    persistState(res.state);
+    await rejectSubmissionInCloud(id);
     showToast('Submission rejected');
   };
 
+  const ensureCloudSeededBeforeFirstEdit = async () => {
+    if (!cloudHasData && authUser) {
+      await seedStarterGalleryToCloud(authUser.uid);
+    }
+  };
+
   const handleSaveAlbum = async (album: Album, isNew: boolean, newTheme?: string) => {
-    const nextAlbums = isNew
-      ? [album, ...galleryState.albums]
-      : galleryState.albums.map((a) => (a.id === album.id ? album : a));
-    let nextThemes = galleryState.themes;
-    if (newTheme && !nextThemes.some((t) => t.toLowerCase() === newTheme.toLowerCase())) {
-      nextThemes = [...nextThemes, newTheme];
+    if (!authUser) throw new Error('Sign in as host to edit albums.');
+    if (!isNew) {
+      await ensureCloudSeededBeforeFirstEdit();
+      await updateAlbumInCloud(album);
+    } else {
+      await createAlbumInCloud(album, authUser.uid);
     }
-    if (album.theme && !nextThemes.some((t) => t.toLowerCase() === album.theme.toLowerCase())) {
-      nextThemes = [...nextThemes, album.theme];
+    const themesToEnsure = [newTheme, album.theme].filter(
+      (t): t is string => Boolean(t && t.trim())
+    );
+    const missing = themesToEnsure.filter(
+      (t) => !themes.some((existing) => existing.toLowerCase() === t.toLowerCase())
+    );
+    if (missing.length > 0) {
+      await saveSettingsToCloud(
+        { schoolCoverUrl, themes: [...themes, ...missing], seeded: true },
+        authUser.uid
+      );
     }
-    persistState({ ...galleryState, albums: nextAlbums, themes: nextThemes });
-    showToast(isNew ? 'Album published' : 'Album saved');
+    showToast(isNew ? 'Album published live' : 'Album saved to cloud');
   };
 
   const handleDeleteAlbum = async (albumId: string) => {
-    const nextAlbums = galleryState.albums.filter((a) => a.id !== albumId);
-    persistState({ ...galleryState, albums: nextAlbums });
+    await ensureCloudSeededBeforeFirstEdit();
+    await deleteAlbumInCloud(albumId);
     if (selectedAlbumId === albumId) setSelectedAlbumId(null);
-    showToast('Album removed');
+    showToast('Album removed from cloud');
   };
 
   const handleSaveStory = async (story: Story, isNew: boolean) => {
-    const nextStories = isNew
-      ? [story, ...galleryState.stories]
-      : galleryState.stories.map((s) => (s.id === story.id ? story : s));
-    nextStories.sort((a, b) => (b.isoDate || '').localeCompare(a.isoDate || ''));
-    persistState({ ...galleryState, stories: nextStories });
-    showToast(isNew ? 'Story published' : 'Story saved');
+    if (!authUser) throw new Error('Sign in as host to edit stories.');
+    if (!isNew) {
+      await ensureCloudSeededBeforeFirstEdit();
+      await updateStoryInCloud(story);
+    } else {
+      await createStoryInCloud(story, authUser.uid);
+    }
+    showToast(isNew ? 'Story published live' : 'Story saved to cloud');
   };
 
   const handleDeleteStory = async (storyId: string) => {
-    persistState(deleteLocalStory(galleryState, storyId));
-    showToast('Story removed');
+    await ensureCloudSeededBeforeFirstEdit();
+    await deleteStoryInCloud(storyId);
+    showToast('Story removed from cloud');
   };
 
   const handleSaveSinglePhoto = async (ctx: EditablePhotoContext, updatedPhoto: StoryPhoto) => {
+    await ensureCloudSeededBeforeFirstEdit();
     if (ctx.sourceType === 'story') {
-      const nextStories = galleryState.stories.map((s) => {
-        if (s.id !== ctx.parentId) return s;
-        const nextPhotos = s.photos.map((p) => (p.id === ctx.photo.id ? updatedPhoto : p));
-        if (lightboxState.isOpen && lightboxState.parentId === s.id) {
-          setLightboxState((prev) => ({ ...prev, photos: nextPhotos }));
-        }
-        return { ...s, photos: nextPhotos };
-      });
-      persistState({ ...galleryState, stories: nextStories });
+      const parent = stories.find((s) => s.id === ctx.parentId);
+      if (!parent) throw new Error('Story not found.');
+      const nextPhotos = parent.photos.map((p) => (p.id === ctx.photo.id ? updatedPhoto : p));
+      await updateStoryInCloud({ ...parent, photos: nextPhotos });
+      if (lightboxState.isOpen && lightboxState.parentId === parent.id) {
+        setLightboxState((prev) => ({ ...prev, photos: nextPhotos }));
+      }
     } else {
-      const nextAlbums = galleryState.albums.map((a) => {
-        if (a.id !== ctx.parentId) return a;
-        const nextPhotos = a.photos.map((p) => (p.id === ctx.photo.id ? updatedPhoto : p));
-        const nextCover = a.coverUrl === ctx.photo.url ? updatedPhoto.url : a.coverUrl;
-        if (lightboxState.isOpen && lightboxState.parentId === a.id) {
-          setLightboxState((prev) => ({ ...prev, photos: nextPhotos }));
-        }
-        return { ...a, coverUrl: nextCover, photos: nextPhotos };
-      });
-      persistState({ ...galleryState, albums: nextAlbums });
+      const parent = albums.find((a) => a.id === ctx.parentId);
+      if (!parent) throw new Error('Album not found.');
+      const nextPhotos = parent.photos.map((p) => (p.id === ctx.photo.id ? updatedPhoto : p));
+      const nextCover = parent.coverUrl === ctx.photo.url ? updatedPhoto.url : parent.coverUrl;
+      await updateAlbumInCloud({ ...parent, coverUrl: nextCover, photos: nextPhotos });
+      if (lightboxState.isOpen && lightboxState.parentId === parent.id) {
+        setLightboxState((prev) => ({ ...prev, photos: nextPhotos }));
+      }
     }
-    showToast('Photograph updated');
+    showToast('Photograph updated live');
   };
 
   const handleDeleteSinglePhoto = async (ctx: EditablePhotoContext) => {
+    await ensureCloudSeededBeforeFirstEdit();
     if (ctx.sourceType === 'story') {
-      const parent = galleryState.stories.find((s) => s.id === ctx.parentId);
+      const parent = stories.find((s) => s.id === ctx.parentId);
       if (!parent || parent.photos.length <= 1) {
         throw new Error('A story must keep at least 1 photograph.');
       }
       const nextPhotos = parent.photos.filter((p) => p.id !== ctx.photo.id);
-      const nextStories = galleryState.stories.map((s) =>
-        s.id === ctx.parentId ? { ...s, photos: nextPhotos } : s
-      );
-      persistState({ ...galleryState, stories: nextStories });
+      await updateStoryInCloud({ ...parent, photos: nextPhotos });
       setLightboxState((prev) => ({ ...prev, isOpen: false }));
     } else {
-      const parent = galleryState.albums.find((a) => a.id === ctx.parentId);
+      const parent = albums.find((a) => a.id === ctx.parentId);
       if (!parent || parent.photos.length <= 1) {
         throw new Error('An album must keep at least 1 photograph.');
       }
       const nextPhotos = parent.photos.filter((p) => p.id !== ctx.photo.id);
       const nextCover =
         parent.coverUrl === ctx.photo.url ? nextPhotos[0].url : parent.coverUrl;
-      const nextAlbums = galleryState.albums.map((a) =>
-        a.id === ctx.parentId ? { ...a, coverUrl: nextCover, photos: nextPhotos } : a
-      );
-      persistState({ ...galleryState, albums: nextAlbums });
+      await updateAlbumInCloud({ ...parent, coverUrl: nextCover, photos: nextPhotos });
       setLightboxState((prev) => ({ ...prev, isOpen: false }));
     }
-    showToast('Photograph removed');
+    showToast('Photograph removed from cloud');
   };
 
   const handleSaveSchoolCover = async (coverUrl: string) => {
-    const res = updateLocalSchoolCover(galleryState, coverUrl);
-    if (!res.ok) throw new Error(res.error);
-    persistState(res.state);
-    showToast('School cover updated');
+    if (!authUser) throw new Error('Sign in as host to update the cover photo.');
+    await saveSettingsToCloud({ schoolCoverUrl: coverUrl, themes, seeded: true }, authUser.uid);
+    showToast('School cover updated live');
   };
 
   const handleAddTheme = async (themeName: string) => {
-    const res = addLocalTheme(galleryState, themeName);
-    if (!res.ok) throw new Error(res.error);
-    persistState(res.state);
-    showToast(`Theme “${res.theme}” saved`);
+    if (!authUser) throw new Error('Sign in as host to manage themes.');
+    if (themes.some((t) => t.toLowerCase() === themeName.toLowerCase())) {
+      throw new Error('That theme already exists.');
+    }
+    const nextThemes = [...themes, themeName];
+    await saveSettingsToCloud({ schoolCoverUrl, themes: nextThemes, seeded: true }, authUser.uid);
+    showToast(`Theme “${themeName}” saved live`);
   };
 
   const handleDeleteTheme = async (themeName: string) => {
-    const nextThemes = galleryState.themes.filter((t) => t !== themeName);
-    persistState({
-      ...galleryState,
-      themes: nextThemes.length > 0 ? nextThemes : galleryState.themes,
-    });
+    if (!authUser) throw new Error('Sign in as host to manage themes.');
+    const nextThemes = themes.filter((t) => t !== themeName);
+    if (nextThemes.length === 0) throw new Error('At least one active theme is required.');
+    await saveSettingsToCloud({ schoolCoverUrl, themes: nextThemes, seeded: true }, authUser.uid);
     showToast(`Theme “${themeName}” removed`);
   };
 
@@ -436,7 +571,7 @@ export default function App() {
         onOpenAdmin={() => setAdminModalOpen(true)}
         isAdminAuthenticated={isHostAdmin}
         pendingCount={pendingCount}
-        hostId={hostSessionId}
+        hostId={authUser?.email || null}
         onOpenNewStory={() => {
           setEditingStory(null);
           setCreatingStory(true);
@@ -453,7 +588,7 @@ export default function App() {
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold shadow-lg whitespace-nowrap"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold shadow-lg max-w-[92vw] text-center"
         >
           {toastMessage}
         </div>
@@ -589,29 +724,41 @@ export default function App() {
         onExploreHighlightInFeed={handleExploreHighlightInFeed}
       />
 
-      {/* Community Submission Modal (no sign-in or verification required) */}
+      {/* Community Submission Modal (Cloud queue with verified Google Sign-In) */}
       <SubmissionModal
         isOpen={submissionOpen}
         initialKind={submissionKind}
         initialAlbumId={submissionAlbumId}
         albums={albums}
+        authUser={authUser}
+        isVerifiedUser={isVerifiedUser}
+        onSignInGoogle={handleSignInGoogle}
+        onResendVerification={resendVerificationEmail}
+        onRefreshAuth={handleRefreshAuth}
         onClose={() => setSubmissionOpen(false)}
         onSubmit={handleSubmitContribution}
       />
 
-      {/* Host Administration Portal (direct local Host ID & Password) */}
+      {/* Host Administration Portal (Firebase Auth + live Firestore requests queue) */}
       <AdminModal
         isOpen={adminModalOpen}
-        isHostConfigured={Boolean(adminCredential)}
+        authUser={authUser}
+        isVerifiedUser={isVerifiedUser}
         isHostSignedIn={isHostAdmin}
-        hostId={hostSessionId}
+        hostEmail={HOST_EMAIL}
+        cloudHasData={cloudHasData}
         submissions={submissions}
         stories={stories}
         albums={albums}
         onClose={() => setAdminModalOpen(false)}
-        onSetupHost={handleSetupHost}
-        onSignIn={handleHostSignIn}
+        onSignInGoogle={handleSignInGoogle}
+        onSignInEmail={handleSignInEmail}
+        onRegisterEmail={handleRegisterEmail}
+        onResendVerification={resendVerificationEmail}
+        onRefreshAuth={handleRefreshAuth}
+        onResetPassword={sendPasswordResetForId}
         onSignOut={handleSignOut}
+        onSeedStarterGallery={handleSeedStarterGallery}
         onApproveSubmission={handleApproveSubmission}
         onRejectSubmission={handleRejectSubmission}
         onEditStory={(story) => {

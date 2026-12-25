@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   CheckCircle2,
   FolderPlus,
   ImagePlus,
+  LogIn,
   Trash2,
   Upload,
   X,
@@ -16,6 +18,10 @@ import {
   CLASS_WINGS,
   SAMPLE_LIBRARY_PHOTOS,
 } from '../data/schoolData';
+import {
+  type CreateSubmissionDraft,
+  uploadGalleryImage,
+} from '../services/galleryService';
 import type {
   AcademicTerm,
   ActivityStream,
@@ -25,13 +31,8 @@ import type {
   StoryPhoto,
   SubmissionKind,
 } from '../types/gallery';
-import { sanitizeFirestoreId } from '../utils/firestorePayloads';
+import { isSafeCloudUrl, sanitizeFirestoreId } from '../utils/firestorePayloads';
 import { formatReadableDate, validateSubmissionDraft } from '../utils/galleryLogic';
-import {
-  type CreateSubmissionInput,
-  compressImageToDataUrl,
-  isSafePhotoUrl,
-} from '../utils/localGalleryStore';
 import { SafeImage } from './SchoolLogo';
 
 interface SubmissionModalProps {
@@ -39,8 +40,13 @@ interface SubmissionModalProps {
   initialKind: SubmissionKind;
   initialAlbumId?: string;
   albums: Album[];
+  authUser: User | null;
+  isVerifiedUser: boolean;
+  onSignInGoogle: () => Promise<{ ok: true } | { ok: false; error: string }>;
+  onResendVerification?: () => Promise<{ ok: true } | { ok: false; error: string }>;
+  onRefreshAuth?: () => Promise<void>;
   onClose: () => void;
-  onSubmit: (draft: CreateSubmissionInput) => Promise<void>;
+  onSubmit: (draft: CreateSubmissionDraft) => Promise<void>;
 }
 
 export function SubmissionModal({
@@ -48,6 +54,11 @@ export function SubmissionModal({
   initialKind,
   initialAlbumId,
   albums,
+  authUser,
+  isVerifiedUser,
+  onSignInGoogle,
+  onResendVerification,
+  onRefreshAuth,
   onClose,
   onSubmit,
 }: SubmissionModalProps) {
@@ -68,6 +79,8 @@ export function SubmissionModal({
   const [photos, setPhotos] = useState<StoryPhoto[]>([]);
   const [photoUrlInput, setPhotoUrlInput] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -79,9 +92,16 @@ export function SubmissionModal({
       setTargetAlbumId(initialAlbumId || albums[0]?.id || '');
       setErrors({});
       setFormError(null);
+      setAuthNotice(null);
       setSubmittedSuccess(false);
+      if (authUser?.displayName && !submitterName) {
+        setSubmitterName(authUser.displayName);
+      }
+      if (authUser?.email && !contact) {
+        setContact(authUser.email);
+      }
     }
-  }, [isOpen, initialKind, initialAlbumId, albums]);
+  }, [isOpen, initialKind, initialAlbumId, albums, authUser]);
 
   if (!isOpen) return null;
 
@@ -93,9 +113,51 @@ export function SubmissionModal({
     });
   };
 
+  const handleGoogleSignIn = async () => {
+    setFormError(null);
+    setAuthBusy(true);
+    try {
+      const res = await onSignInGoogle();
+      if (!res.ok) {
+        setFormError(res.error);
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleResend = async () => {
+    if (!onResendVerification) return;
+    setFormError(null);
+    setAuthNotice(null);
+    setAuthBusy(true);
+    try {
+      const res = await onResendVerification();
+      if (!res.ok) setFormError(res.error);
+      else setAuthNotice('Verification email sent. Please check your inbox and then tap Refresh Status.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (!onRefreshAuth) return;
+    setAuthBusy(true);
+    try {
+      await onRefreshAuth();
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
+    if (!authUser) {
+      setFormError('Please sign in with Google below before uploading photos.');
+      e.target.value = '';
+      return;
+    }
     setFormError(null);
     setUploading(true);
     try {
@@ -103,15 +165,15 @@ export function SubmissionModal({
       const chosen = files.slice(0, remainingSlots);
       const uploaded: StoryPhoto[] = [];
       for (let i = 0; i < chosen.length; i += 1) {
-        const dataUrl = await compressImageToDataUrl(chosen[i]);
-        if (!dataUrl || !isSafePhotoUrl(dataUrl)) {
-          setFormError('Could not process one of the selected image files.');
+        const res = await uploadGalleryImage(chosen[i], 'submissions');
+        if (!res.ok) {
+          setFormError(res.error);
           break;
         }
         const baseName = chosen[i].name.replace(/\.[^.]+$/, '');
         uploaded.push({
           id: sanitizeFirestoreId(`up-${Date.now()}-${i}`, 'photo'),
-          url: dataUrl,
+          url: res.url,
           title: baseName.slice(0, 80),
           caption: '',
           alt: baseName.slice(0, 120),
@@ -127,8 +189,8 @@ export function SubmissionModal({
   };
 
   const handleAddUrlPhoto = () => {
-    if (!isSafePhotoUrl(photoUrlInput)) {
-      setFormError('Please enter a valid https:// image URL.');
+    if (!isSafeCloudUrl(photoUrlInput)) {
+      setFormError('Please enter a valid https:// image URL (up to 1,000 characters).');
       return;
     }
     if (photos.length >= 10) return;
@@ -170,6 +232,11 @@ export function SubmissionModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+
+    if (!authUser || !isVerifiedUser) {
+      setFormError('Please sign in with a verified Google account to send your request to the school host.');
+      return;
+    }
 
     const validation = validateSubmissionDraft({
       kind,
@@ -214,14 +281,19 @@ export function SubmissionModal({
       });
 
       setSubmittedSuccess(true);
-      setSubmitterName('');
       setTitle('');
       setCaption('');
       setEvidenceQuote('');
       setValues([]);
       setPhotos([]);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to send submission.');
+      const msg = err instanceof Error ? err.message : 'Unable to send submission.';
+      try {
+        const parsed = JSON.parse(msg) as { error?: string };
+        setFormError(parsed.error || 'Unable to send submission. Please try again.');
+      } catch {
+        setFormError(msg);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -268,7 +340,7 @@ export function SubmissionModal({
                   Sent for Host Approval
                 </h3>
                 <p className="text-sm text-[#1B2A49]/70 max-w-md mx-auto">
-                  Your submission is stored in the approval queue on this device. Once the school host approves it, it will appear live in the gallery.
+                  Your request has been sent to the school host&apos;s live review queue. Once approved, it will appear immediately across every visitor&apos;s gallery.
                 </p>
               </div>
               <div className="flex items-center justify-center gap-3 pt-2">
@@ -290,6 +362,65 @@ export function SubmissionModal({
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+              {/* Cloud Sign-In Gate (protects school queue from spam and keeps contact info private) */}
+              {!authUser ? (
+                <div className="rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/12 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-[#1B2A49]">
+                      Sign in once to send your request securely
+                    </p>
+                    <p className="text-[11px] text-[#1B2A49]/65 leading-relaxed">
+                      Your contact details remain private and visible only to the school host.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    disabled={authBusy}
+                    className="inline-flex items-center justify-center gap-2 min-h-[42px] sm:min-h-0 px-4 py-2 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] disabled:opacity-60 whitespace-nowrap shrink-0"
+                  >
+                    <LogIn className="w-3.5 h-3.5 text-[#F5A623]" />
+                    <span>{authBusy ? 'Signing in...' : 'Continue with Google'}</span>
+                  </button>
+                </div>
+              ) : !isVerifiedUser ? (
+                <div className="rounded-xl bg-[#FEF3C7]/60 border border-[#F5A623]/40 p-4 space-y-2.5">
+                  <p className="text-xs font-semibold text-[#92400E]">
+                    Please verify {authUser.email} to send requests to the cloud queue.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleResend}
+                      disabled={authBusy}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49]"
+                    >
+                      Resend Email
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRefresh}
+                      disabled={authBusy}
+                      className="px-3 py-1.5 rounded-lg bg-[#1B2A49] text-white text-xs font-semibold"
+                    >
+                      Refresh Status
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-[#F0FDFA] border border-[#0F766E]/20 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#0F766E] font-medium truncate">
+                    Submitting securely as <strong className="font-semibold">{authUser.email}</strong>
+                  </span>
+                </div>
+              )}
+
+              {authNotice && (
+                <p className="px-3.5 py-2.5 rounded-xl bg-[#F0FDFA] border border-[#99F6E4] text-xs font-medium text-[#0F766E]">
+                  {authNotice}
+                </p>
+              )}
+
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/10">
                 <button
                   type="button"
@@ -567,8 +698,8 @@ export function SubmissionModal({
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting || uploading}
-                  className="flex-1 sm:flex-none min-h-[44px] sm:min-h-0 px-5 py-2 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] disabled:opacity-60"
+                  disabled={submitting || uploading || !authUser || !isVerifiedUser}
+                  className="flex-1 sm:flex-none min-h-[44px] sm:min-h-0 px-5 py-2 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] disabled:opacity-50"
                 >
                   {submitting ? 'Sending...' : 'Send for Host Approval'}
                 </button>
