@@ -94,12 +94,16 @@ export function StoryCard({
   const renderPhotoOverlay = (photo: StoryPhoto) => {
     if (!photo.title && !photo.caption) return null;
     return (
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-3 py-2.5 text-left opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-2.5 sm:px-3 py-2 sm:py-2.5 text-left opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200">
         {photo.title && (
-          <p className="text-xs font-semibold text-white truncate">{photo.title}</p>
+          <p className="text-[11px] sm:text-xs font-semibold text-white truncate">
+            {photo.title}
+          </p>
         )}
         {photo.caption && (
-          <p className="text-[11px] text-white/85 line-clamp-1">{photo.caption}</p>
+          <p className="hidden sm:block text-[11px] text-white/85 line-clamp-1">
+            {photo.caption}
+          </p>
         )}
       </div>
     );
@@ -284,7 +288,7 @@ export function StoryCard({
   };
 
   return (
-    <article className="bg-white rounded-2xl border border-[#1B2A49]/10 p-5 sm:p-6 shadow-[0_1px_3px_rgba(27,42,73,0.04)] space-y-4">
+    <article className="bg-white rounded-2xl border border-[#1B2A49]/10 p-4 sm:p-6 shadow-[0_1px_3px_rgba(27,42,73,0.04)] space-y-3.5 sm:space-y-4">
       {/* Author & Metadata Header */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0">
@@ -352,9 +356,9 @@ export function StoryCard({
               type="button"
               onClick={() => onEditStory(story)}
               aria-label={`Edit story ${story.title}`}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#1B2A49]/15 bg-[#FAF6EE] text-[#1B2A49] text-xs font-semibold hover:bg-[#F3EBD9] transition-colors"
+              className="inline-flex items-center gap-1 min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-lg border border-[#1B2A49]/15 bg-[#FAF6EE] text-[#1B2A49] text-xs font-semibold hover:bg-[#F3EBD9] transition-colors"
             >
-              <Pencil className="w-3 h-3 text-[#0F766E]" />
+              <Pencil className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-[#0F766E]" />
               <span>Edit</span>
             </button>
           )}
@@ -363,7 +367,7 @@ export function StoryCard({
             onClick={() => onToggleSave(story.id)}
             aria-label={isSaved ? 'Remove story from saved' : 'Save story'}
             aria-pressed={isSaved}
-            className={`p-2 rounded-lg transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49]/25 ${
+            className={`min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-2 rounded-lg flex items-center justify-center transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49]/25 ${
               isSaved
                 ? 'text-[#D97706] bg-[#FEF3C7]/70'
                 : 'text-[#1B2A49]/45 hover:text-[#1B2A49] hover:bg-[#FDFBF7]'
@@ -428,7 +432,7 @@ export function StoryCard({
                 type="button"
                 onClick={() => onReact(story.id, key)}
                 aria-pressed={active}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 min-h-[38px] sm:min-h-0 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-[#FEF3C7]/80 border-[#F5A623] text-[#1B2A49]'
                     : 'bg-[#FDFBF7] border-[#1B2A49]/10 text-[#1B2A49]/75 hover:border-[#1B2A49]/25 hover:text-[#1B2A49]'
@@ -449,7 +453,7 @@ export function StoryCard({
         <button
           type="button"
           onClick={handleShare}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#1B2A49]/70 hover:text-[#1B2A49] hover:bg-[#FDFBF7] border border-transparent hover:border-[#1B2A49]/10 transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-medium text-[#1B2A49]/70 hover:text-[#1B2A49] hover:bg-[#FDFBF7] border border-transparent hover:border-[#1B2A49]/10 transition-colors whitespace-nowrap shrink-0"
         >
           {copiedShare ? (
             <>

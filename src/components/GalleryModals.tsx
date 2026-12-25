@@ -62,10 +62,10 @@ export function LightboxModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Photo viewer: ${title}`}
-      className="fixed inset-0 z-50 bg-[#0F172A]/95 text-white flex flex-col"
+      className="fixed inset-0 z-50 h-dvh bg-[#0F172A]/95 text-white flex flex-col"
     >
       {/* Top Bar */}
-      <div className="px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4 border-b border-white/10">
+      <div className="px-4 sm:px-6 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3.5 flex items-center justify-between gap-3 border-b border-white/10">
         <div className="min-w-0">
           <p className="text-xs text-white/65 tabular-nums">
             Photo {index + 1} of {photos.length}
@@ -97,9 +97,9 @@ export function LightboxModal({
             type="button"
             onClick={onClose}
             aria-label="Close photo viewer"
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 ml-1"
+            className="w-10 h-10 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 ml-1"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5 sm:w-4 sm:h-4" />
           </button>
         </div>
       </div>
@@ -154,7 +154,7 @@ export function LightboxModal({
       </div>
 
       {/* Title, Subtitle & Thumbnail Strip */}
-      <div className="px-4 py-4 border-t border-white/10 bg-[#0F172A]/80 space-y-3 text-center">
+      <div className="px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#0F172A]/80 space-y-3 text-center">
         {(active.title || active.caption) && (
           <div className="space-y-0.5 max-w-2xl mx-auto">
             {active.title && (
@@ -217,28 +217,38 @@ export function AlbumDetailModal({
       role="dialog"
       aria-modal="true"
       aria-label={album.title}
-      className="fixed inset-0 z-40 flex items-center justify-center bg-[#1B2A49]/60 backdrop-blur-xs p-3 sm:p-5"
+      className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1B2A49]/60 backdrop-blur-xs p-0 sm:p-5"
     >
-      <div className="bg-white rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
-        <div className="p-6 border-b border-[#1B2A49]/10 flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1 min-w-0 flex-1">
-            <p className="text-xs text-[#1B2A49]/65 tabular-nums">
-              <span className="font-semibold text-[#0F766E]">{album.theme}</span> ·{' '}
-              {album.academicYear} · {album.term} · {album.wing} · {album.photos.length}{' '}
-              photographs
-            </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#1B2A49]">
-              {album.title}
-            </h2>
-            <p className="text-xs sm:text-sm text-[#1B2A49]/70">{album.description}</p>
+      <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full max-w-3xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden pb-safe">
+        <div className="p-4 sm:p-6 border-b border-[#1B2A49]/10 flex flex-col gap-3">
+          <div className="w-10 h-1.5 rounded-full bg-[#1B2A49]/15 mx-auto sm:hidden" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1 min-w-0 flex-1">
+              <p className="text-xs text-[#1B2A49]/65 tabular-nums">
+                <span className="font-semibold text-[#0F766E]">{album.theme}</span> ·{' '}
+                {album.academicYear} · {album.term} · {album.photos.length} photos
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#1B2A49]">
+                {album.title}
+              </h2>
+              <p className="text-xs sm:text-sm text-[#1B2A49]/70">{album.description}</p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close album dialog"
+              className="w-10 h-10 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[#1B2A49]/65 hover:text-[#1B2A49] hover:bg-[#FDFBF7] shrink-0"
+            >
+              <X className="w-5 h-5 sm:w-4 sm:h-4" />
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             {isAdminAuthenticated && onEditAlbum && (
               <button
                 type="button"
                 onClick={() => onEditAlbum(album)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] transition-colors whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] sm:min-h-0 px-3.5 py-2 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] transition-colors whitespace-nowrap"
               >
                 <Pencil className="w-3.5 h-3.5 text-[#F5A623]" />
                 <span>Edit Album &amp; Photos</span>
@@ -247,23 +257,15 @@ export function AlbumDetailModal({
             <button
               type="button"
               onClick={() => onAddPicturesToAlbum(album.id)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F5A623] text-[#1B2A49] text-xs font-semibold hover:bg-[#E5951A] transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[42px] sm:min-h-0 px-3.5 py-2 rounded-xl bg-[#F5A623] text-[#1B2A49] text-xs font-semibold hover:bg-[#E5951A] transition-colors whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Pictures</span>
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close album dialog"
-              className="w-8 h-8 rounded-full flex items-center justify-center text-[#1B2A49]/60 hover:text-[#1B2A49] hover:bg-[#FDFBF7]"
-            >
-              <X className="w-4 h-4" />
-            </button>
           </div>
         </div>
 
-        <div className="p-6 overflow-y-auto">
+        <div className="p-4 sm:p-6 overflow-y-auto">
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
             {album.photos.map((photo, idx) => (
               <button
@@ -317,9 +319,9 @@ export function PrivacyModal({ isOpen, onClose }: PrivacyModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Child-First Privacy & Parental Consent Charter"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1B2A49]/60 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#1B2A49]/60 backdrop-blur-xs p-0 sm:p-4"
     >
-      <div className="bg-white rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full max-w-lg p-6 space-y-4">
+      <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full max-w-lg p-5 sm:p-6 space-y-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-[#0F766E]">
             <ShieldCheck className="w-4 h-4" />

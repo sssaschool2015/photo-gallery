@@ -63,10 +63,10 @@ export function PhilosophyView({ schoolCoverUrl, onSelectValueToFeed }: Philosop
   const [selectedValue, setSelectedValue] = useState<CharacterValueId | null>(null);
 
   return (
-    <div className="max-w-[1160px] mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-12">
+    <div className="max-w-[1160px] mx-auto px-3.5 sm:px-6 py-5 sm:py-10 space-y-9 sm:space-y-12">
       {/* Split Hero */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
-        <div className="flex flex-col justify-center space-y-5">
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8 items-stretch">
+        <div className="flex flex-col justify-center space-y-4 sm:space-y-5">
           <div className="flex items-center gap-3">
             <SchoolLogo className="w-11 h-11 shrink-0" />
             <div>
@@ -79,7 +79,7 @@ export function PhilosophyView({ schoolCoverUrl, onSelectValueToFeed }: Philosop
             </div>
           </div>
 
-          <h1 className="font-display text-4xl sm:text-5xl font-semibold text-[#1B2A49] leading-[1.08] tracking-tight text-balance">
+          <h1 className="font-display text-3xl sm:text-5xl font-semibold text-[#1B2A49] leading-[1.08] tracking-tight text-balance">
             “End of Education is Character.”
           </h1>
 

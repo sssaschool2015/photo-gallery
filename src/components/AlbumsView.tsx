@@ -35,9 +35,9 @@ export function AlbumsView({
       : albums.filter((a) => a.theme === selectedTheme);
 
   return (
-    <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-7">
+    <div className="max-w-[1200px] mx-auto px-3.5 sm:px-6 py-5 sm:py-10 space-y-5 sm:space-y-7">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#1B2A49]/10 pb-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#1B2A49]/10 pb-5 sm:pb-6">
         <div className="space-y-2">
           <p className="text-xs font-medium text-[#0F766E]">
             Curated Collections · {SCHOOL_INFO.schoolName}
@@ -50,12 +50,12 @@ export function AlbumsView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-stretch sm:self-auto">
           {isAdminAuthenticated && onOpenAddTheme && (
             <button
               type="button"
               onClick={onOpenAddTheme}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] transition-colors whitespace-nowrap shrink-0"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-4 py-2.5 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] transition-colors whitespace-nowrap shrink-0"
             >
               <Tag className="w-3.5 h-3.5 text-[#F5A623]" />
               <span>Add Theme</span>
@@ -64,7 +64,7 @@ export function AlbumsView({
           <button
             type="button"
             onClick={() => onAddAlbumPictures()}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#F5A623] text-[#1B2A49] text-xs font-semibold hover:bg-[#E5951A] transition-colors whitespace-nowrap shrink-0"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-4 py-2.5 rounded-xl bg-[#F5A623] text-[#1B2A49] text-xs font-semibold hover:bg-[#E5951A] transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>Add Album Pictures</span>
@@ -118,7 +118,7 @@ export function AlbumsView({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
           {visibleAlbums.map((album) => (
             <div
               key={album.id}
@@ -141,9 +141,9 @@ export function AlbumsView({
                     type="button"
                     onClick={() => onEditAlbum(album)}
                     aria-label={`Edit album ${album.title}`}
-                    className="absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1B2A49]/90 hover:bg-[#1B2A49] text-white text-xs font-semibold shadow-sm transition-colors"
+                    className="absolute top-3 right-3 inline-flex items-center gap-1.5 min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-[#1B2A49]/90 hover:bg-[#1B2A49] text-white text-xs font-semibold shadow-sm transition-colors"
                   >
-                    <Pencil className="w-3 h-3 text-[#F5A623]" />
+                    <Pencil className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-[#F5A623]" />
                     <span>Edit Album</span>
                   </button>
                 )}

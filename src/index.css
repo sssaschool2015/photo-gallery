@@ -11,14 +11,21 @@
     background-color: #FDFBF7;
     color: #1B2A49;
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
 
   body {
     background-color: #FDFBF7;
     color: #1B2A49;
     margin: 0;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button, a, select, input, textarea {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, .font-display {
@@ -28,6 +35,14 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 /* Subtle horizontal scrollbars for highlight & filter rails */

@@ -21,9 +21,9 @@ export function TermJourneyView({
   const tabOptions: ('Full Year' | AcademicTerm)[] = ['Full Year', ...ACADEMIC_TERMS];
 
   return (
-    <div className="max-w-[1080px] mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-7">
+    <div className="max-w-[1080px] mx-auto px-3.5 sm:px-6 py-5 sm:py-10 space-y-5 sm:space-y-7">
       {/* Header */}
-      <div className="space-y-2 border-b border-[#1B2A49]/10 pb-6">
+      <div className="space-y-2 border-b border-[#1B2A49]/10 pb-5 sm:pb-6">
         <p className="text-xs font-medium text-[#0F766E]">
           Chronological Character Chronicle · 2025–2026
         </p>
@@ -45,7 +45,7 @@ export function TermJourneyView({
                 key={tab}
                 type="button"
                 onClick={() => setTermFilter(tab)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[40px] sm:min-h-0 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-[#1B2A49] text-white font-semibold'
                     : 'text-[#1B2A49]/75 hover:text-[#1B2A49]'
@@ -138,7 +138,7 @@ export function TermJourneyView({
                     <button
                       type="button"
                       onClick={() => onExploreMilestoneInFeed(milestone)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/12 text-xs font-semibold text-[#1B2A49] hover:bg-[#1B2A49] hover:text-white transition-colors whitespace-nowrap shrink-0"
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-4 py-2 rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/12 text-xs font-semibold text-[#1B2A49] hover:bg-[#1B2A49] hover:text-white transition-colors whitespace-nowrap shrink-0 w-full sm:w-auto"
                     >
                       <span>View Stories in Feed</span>
                       <ArrowRight className="w-3.5 h-3.5" />

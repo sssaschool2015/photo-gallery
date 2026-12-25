@@ -4,7 +4,6 @@ import {
   Check,
   Inbox,
   LogOut,
-  Pencil,
   Plus,
   ShieldCheck,
   Tag,
@@ -31,6 +30,11 @@ import type {
   StoryPhoto,
 } from '../types/gallery';
 import { normalizeThemeName } from '../utils/galleryLogic';
+import {
+  type UpdateAlbumInput,
+  type UpdateStoryInput,
+  compressImageToDataUrl,
+} from '../utils/localGalleryStore';
 import { SafeImage } from './SchoolLogo';
 
 /* ---------------- Inline Admin Bar (Shown in Regular UI When Signed In) ---------------- */
@@ -55,47 +59,57 @@ export function AdminBar({
       aria-label="Administrator controls"
       className="bg-[#1B2A49] text-white border-b border-white/10"
     >
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2 text-xs">
-          <ShieldCheck className="w-4 h-4 text-[#F5A623] shrink-0" />
-          <span className="font-semibold">Admin Mode Active</span>
-          <span className="hidden sm:inline text-white/75">
-            — Edit album names, themes, photo titles &amp; subtitles, and cover photos directly in the gallery.
-          </span>
+      <div className="max-w-[1360px] mx-auto px-3 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 text-xs shrink-0">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-[#F5A623] shrink-0" />
+            <span className="font-semibold">Admin Mode Active</span>
+            <span className="hidden lg:inline text-white/75">
+              — Edit album names, themes, photo titles &amp; subtitles, and cover photos directly in the gallery.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="sm:hidden inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-white/25 text-white text-[11px] font-medium whitespace-nowrap shrink-0"
+          >
+            <LogOut className="w-3 h-3" />
+            <span>Sign Out</span>
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-3 sm:flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={onOpenQueue}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F5A623] text-[#1B2A49] text-xs font-semibold hover:bg-[#E5951A] transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1 min-h-[38px] sm:min-h-0 px-2 sm:px-3 py-1.5 rounded-lg bg-[#F5A623] text-[#1B2A49] text-[11px] sm:text-xs font-semibold hover:bg-[#E5951A] transition-colors whitespace-nowrap"
           >
-            <Inbox className="w-3.5 h-3.5" />
-            <span>Approval Queue ({pendingCount})</span>
+            <Inbox className="w-3.5 h-3.5 shrink-0" />
+            <span>Queue ({pendingCount})</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenAddTheme}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 text-white text-xs font-medium transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1 min-h-[38px] sm:min-h-0 px-2 sm:px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 text-white text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap"
           >
-            <Tag className="w-3.5 h-3.5 text-[#F5A623]" />
+            <Tag className="w-3.5 h-3.5 text-[#F5A623] shrink-0" />
             <span>Add Theme</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenSchoolCover}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 text-white text-xs font-medium transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1 min-h-[38px] sm:min-h-0 px-2 sm:px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 text-white text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap"
           >
-            <Camera className="w-3.5 h-3.5 text-[#F5A623]" />
-            <span>Change Campus Cover</span>
+            <Camera className="w-3.5 h-3.5 text-[#F5A623] shrink-0" />
+            <span>Cover</span>
           </button>
 
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/20 hover:bg-white/10 text-white text-xs font-medium transition-colors whitespace-nowrap"
+            className="hidden sm:inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1.5 rounded-lg border border-white/20 hover:bg-white/10 text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign Out</span>
@@ -106,32 +120,24 @@ export function AdminBar({
   );
 }
 
-/* ---------------- Helper: Read Uploaded Image ---------------- */
-function readFileAsDataUrl(file: File): Promise<string | null> {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () =>
-      resolve(typeof reader.result === 'string' ? reader.result : null);
-    reader.onerror = () => resolve(null);
-    reader.readAsDataURL(file);
-  });
-}
-
 /* ---------------- Edit Album, Theme, Cover & Photos Modal ---------------- */
 interface EditAlbumModalProps {
   album: Album | null;
-  adminToken: string | null;
+  isAuthenticated: boolean;
   themes: string[];
   onClose: () => void;
-  onSaved: (payload: { album: Album; albums: Album[]; themes: string[] }) => void;
+  onSaveLocal: (
+    albumId: string,
+    input: UpdateAlbumInput
+  ) => { ok: true } | { ok: false; error: string };
 }
 
 export function EditAlbumModal({
   album,
-  adminToken,
+  isAuthenticated,
   themes,
   onClose,
-  onSaved,
+  onSaveLocal,
 }: EditAlbumModalProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -160,7 +166,7 @@ export function EditAlbumModal({
     }
   }, [album, themes]);
 
-  if (!album || !adminToken) return null;
+  if (!album || !isAuthenticated) return null;
 
   const availableThemes = Array.from(
     new Set([...themes, ...(theme ? [theme] : [])])
@@ -169,7 +175,7 @@ export function EditAlbumModal({
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const dataUrl = await readFileAsDataUrl(file);
+    const dataUrl = await compressImageToDataUrl(file);
     if (dataUrl) setCoverUrl(dataUrl);
     e.target.value = '';
   };
@@ -177,7 +183,7 @@ export function EditAlbumModal({
   const handleAddPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
-    const results = await Promise.all(files.map(readFileAsDataUrl));
+    const results = await Promise.all(files.map((f) => compressImageToDataUrl(f)));
     const added: AlbumPhotoItem[] = results
       .filter((u): u is string => Boolean(u))
       .map((url, idx) => ({
@@ -201,7 +207,7 @@ export function EditAlbumModal({
     );
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!title.trim()) {
@@ -211,32 +217,21 @@ export function EditAlbumModal({
     const chosenTheme = normalizeThemeName(newThemeInput) || theme;
     setSaving(true);
     try {
-      const res = await fetch(`/api/admin/albums/${encodeURIComponent(album.id)}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
-          title: title.trim(),
-          description: description.trim(),
-          theme: chosenTheme,
-          academicYear,
-          term,
-          wing,
-          coverUrl,
-          photos,
-        }),
+      const result = onSaveLocal(album.id, {
+        title: title.trim(),
+        description: description.trim(),
+        theme: chosenTheme,
+        academicYear,
+        term,
+        wing,
+        coverUrl,
+        photos,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Could not save album changes.');
+      if (!result.ok) {
+        setError(result.error);
         return;
       }
-      onSaved({ album: data.album, albums: data.albums, themes: data.themes });
       onClose();
-    } catch {
-      setError('Network error while saving album.');
     } finally {
       setSaving(false);
     }
@@ -247,29 +242,32 @@ export function EditAlbumModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Edit album: ${album.title}`}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1B2A49]/60 backdrop-blur-xs p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#1B2A49]/60 backdrop-blur-xs p-0 sm:p-5"
     >
-      <div className="bg-white rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
-        <div className="px-6 pt-5 pb-4 border-b border-[#1B2A49]/10 flex items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold text-[#0F766E]">
-              Admin Editor · Album, Theme &amp; Photo Captions
-            </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#1B2A49]">
-              Edit Album Details
-            </h2>
+      <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full max-w-3xl max-h-[92dvh] sm:max-h-[90vh] flex flex-col overflow-hidden pb-safe">
+        <div className="px-4 sm:px-6 pt-3 sm:pt-5 pb-3.5 border-b border-[#1B2A49]/10">
+          <div className="w-10 h-1.5 rounded-full bg-[#1B2A49]/15 mx-auto mb-2.5 sm:hidden" />
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold text-[#0F766E]">
+                Admin Editor · Album, Theme &amp; Photo Captions
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#1B2A49]">
+                Edit Album Details
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close album editor"
+              className="w-10 h-10 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[#1B2A49]/65 hover:text-[#1B2A49] hover:bg-[#FDFBF7] shrink-0"
+            >
+              <X className="w-5 h-5 sm:w-4 sm:h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close album editor"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#1B2A49]/60 hover:text-[#1B2A49] hover:bg-[#FDFBF7]"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
-        <form onSubmit={handleSave} className="p-6 overflow-y-auto space-y-5">
+        <form onSubmit={handleSave} className="p-4 sm:p-6 overflow-y-auto space-y-5">
           {error && (
             <p
               role="alert"
@@ -294,7 +292,7 @@ export function EditAlbumModal({
                 maxLength={100}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                className="w-full h-10 px-3 text-sm rounded-xl border border-[#1B2A49]/15 focus:outline-none focus:ring-2 focus:ring-[#1B2A49]/25"
+                className="w-full h-11 sm:h-10 px-3 text-base sm:text-sm rounded-xl border border-[#1B2A49]/15 focus:outline-none focus:ring-2 focus:ring-[#1B2A49]/25"
               />
             </div>
 
@@ -311,7 +309,7 @@ export function EditAlbumModal({
                 maxLength={280}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="w-full p-3 text-xs rounded-xl border border-[#1B2A49]/15 focus:outline-none focus:ring-2 focus:ring-[#1B2A49]/25"
+                className="w-full p-3 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15 focus:outline-none focus:ring-2 focus:ring-[#1B2A49]/25"
               />
             </div>
           </div>
@@ -329,7 +327,7 @@ export function EditAlbumModal({
                 id="edit-album-theme"
                 value={theme}
                 onChange={(e) => setTheme(e.target.value)}
-                className="w-full h-10 px-3 text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
+                className="w-full h-11 sm:h-10 px-3 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
               >
                 {availableThemes.map((t) => (
                   <option key={t} value={t}>
@@ -353,7 +351,7 @@ export function EditAlbumModal({
                 value={newThemeInput}
                 onChange={(e) => setNewThemeInput(e.target.value)}
                 placeholder="e.g., Eco Stewardship & Gardens"
-                className="w-full h-10 px-3 text-xs rounded-xl border border-[#1B2A49]/15"
+                className="w-full h-11 sm:h-10 px-3 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15"
               />
             </div>
 
@@ -368,7 +366,7 @@ export function EditAlbumModal({
                 id="edit-album-year"
                 value={academicYear}
                 onChange={(e) => setAcademicYear(e.target.value)}
-                className="w-full h-10 px-3 text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
+                className="w-full h-11 sm:h-10 px-3 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
               >
                 {ACADEMIC_YEARS.map((y) => (
                   <option key={y} value={y}>
@@ -390,7 +388,7 @@ export function EditAlbumModal({
                   id="edit-album-term"
                   value={term}
                   onChange={(e) => setTerm(e.target.value as AcademicTerm)}
-                  className="w-full h-10 px-2.5 text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
+                  className="w-full h-11 sm:h-10 px-2.5 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
                 >
                   {ACADEMIC_TERMS.map((t) => (
                     <option key={t} value={t}>
@@ -410,7 +408,7 @@ export function EditAlbumModal({
                   id="edit-album-wing"
                   value={wing}
                   onChange={(e) => setWing(e.target.value as ClassWing)}
-                  className="w-full h-10 px-2.5 text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
+                  className="w-full h-11 sm:h-10 px-2.5 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
                 >
                   {CLASS_WINGS.map((w) => (
                     <option key={w} value={w}>
@@ -423,12 +421,12 @@ export function EditAlbumModal({
           </div>
 
           {/* Cover Photo Picker */}
-          <div className="rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/10 p-4 space-y-3">
+          <div className="rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/10 p-3.5 sm:p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#1B2A49]">
                 Album Cover Photo
               </span>
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] cursor-pointer hover:bg-[#FDFBF7]">
+              <label className="inline-flex items-center gap-1.5 min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-white border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] cursor-pointer hover:bg-[#FDFBF7]">
                 <Upload className="w-3.5 h-3.5" />
                 <span>Upload New Cover</span>
                 <input
@@ -441,12 +439,16 @@ export function EditAlbumModal({
             </div>
 
             <div className="flex flex-col sm:flex-row items-start gap-3">
-              <div className="w-36 aspect-[4/3] rounded-lg overflow-hidden border border-[#1B2A49]/15 shrink-0 bg-[#EAE1D2]">
-                <SafeImage src={coverUrl} alt="Selected album cover" className="w-full h-full object-cover" />
+              <div className="w-full sm:w-36 aspect-[16/9] sm:aspect-[4/3] rounded-lg overflow-hidden border border-[#1B2A49]/15 shrink-0 bg-[#EAE1D2]">
+                <SafeImage
+                  src={coverUrl}
+                  alt="Selected album cover"
+                  className="w-full h-full object-cover"
+                />
               </div>
-              <div className="flex-1 min-w-0 space-y-1.5">
+              <div className="w-full flex-1 min-w-0 space-y-1.5">
                 <p className="text-[11px] text-[#1B2A49]/65">
-                  Or pick any campus or album photo as the cover:
+                  Or pick any campus photo as the cover:
                 </p>
                 <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
                   {SAMPLE_LIBRARY_PHOTOS.map((sample) => {
@@ -458,10 +460,16 @@ export function EditAlbumModal({
                         onClick={() => setCoverUrl(sample.url)}
                         title={sample.label}
                         className={`relative w-14 h-11 rounded-lg overflow-hidden border-2 shrink-0 ${
-                          active ? 'border-[#0F766E]' : 'border-transparent opacity-75 hover:opacity-100'
+                          active
+                            ? 'border-[#0F766E]'
+                            : 'border-transparent opacity-75 hover:opacity-100'
                         }`}
                       >
-                        <SafeImage src={sample.url} alt={sample.label} className="w-full h-full object-cover" />
+                        <SafeImage
+                          src={sample.url}
+                          alt={sample.label}
+                          className="w-full h-full object-cover"
+                        />
                         {active && (
                           <span className="absolute inset-0 bg-[#0F766E]/35 flex items-center justify-center text-white">
                             <Check className="w-4 h-4" />
@@ -479,9 +487,9 @@ export function EditAlbumModal({
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#1B2A49]">
-                Album Photographs — Title &amp; Subtitle ({photos.length})
+                Album Photos — Title &amp; Subtitle ({photos.length})
               </span>
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FAF6EE] border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] cursor-pointer hover:bg-[#F3EBD9]">
+              <label className="inline-flex items-center gap-1.5 min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-[#FAF6EE] border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] cursor-pointer hover:bg-[#F3EBD9]">
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Photo</span>
                 <input
@@ -500,8 +508,12 @@ export function EditAlbumModal({
                   key={photo.id}
                   className="flex flex-col sm:flex-row items-start gap-3 p-3 rounded-xl border border-[#1B2A49]/10 bg-[#FDFBF7]/70"
                 >
-                  <div className="w-24 aspect-[4/3] rounded-lg overflow-hidden bg-[#EAE1D2] shrink-0">
-                    <SafeImage src={photo.url} alt={photo.alt} className="w-full h-full object-cover" />
+                  <div className="w-full sm:w-24 aspect-[16/9] sm:aspect-[4/3] rounded-lg overflow-hidden bg-[#EAE1D2] shrink-0">
+                    <SafeImage
+                      src={photo.url}
+                      alt={photo.alt}
+                      className="w-full h-full object-cover"
+                    />
                   </div>
                   <div className="flex-1 w-full space-y-2">
                     <div className="flex items-center gap-2">
@@ -512,13 +524,13 @@ export function EditAlbumModal({
                         onChange={(e) =>
                           handleUpdatePhotoField(photo.id, 'title', e.target.value)
                         }
-                        placeholder={`Photo ${idx + 1} title (e.g., Lamp Lighting Ceremony)`}
-                        className="flex-1 h-9 px-2.5 text-xs font-medium rounded-lg border border-[#1B2A49]/15 bg-white"
+                        placeholder={`Photo ${idx + 1} title`}
+                        className="flex-1 min-w-0 h-10 sm:h-9 px-2.5 text-base sm:text-xs font-medium rounded-lg border border-[#1B2A49]/15 bg-white"
                       />
                       <button
                         type="button"
                         onClick={() => setCoverUrl(photo.url)}
-                        className="px-2.5 h-9 rounded-lg border border-[#1B2A49]/15 bg-white text-[11px] font-medium text-[#1B2A49] hover:border-[#0F766E] whitespace-nowrap"
+                        className="px-2.5 h-10 sm:h-9 rounded-lg border border-[#1B2A49]/15 bg-white text-[11px] font-medium text-[#1B2A49] hover:border-[#0F766E] whitespace-nowrap shrink-0"
                       >
                         Set Cover
                       </button>
@@ -529,7 +541,7 @@ export function EditAlbumModal({
                             setPhotos((prev) => prev.filter((p) => p.id !== photo.id))
                           }
                           aria-label={`Remove photo ${idx + 1}`}
-                          className="w-9 h-9 rounded-lg border border-[#1B2A49]/15 text-[#991B1B] hover:bg-[#FEF2F2] flex items-center justify-center shrink-0"
+                          className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg border border-[#1B2A49]/15 text-[#991B1B] hover:bg-[#FEF2F2] flex items-center justify-center shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -543,7 +555,7 @@ export function EditAlbumModal({
                         handleUpdatePhotoField(photo.id, 'caption', e.target.value)
                       }
                       placeholder="Photo subtitle / description..."
-                      className="w-full h-9 px-2.5 text-xs rounded-lg border border-[#1B2A49]/15 bg-white"
+                      className="w-full h-10 sm:h-9 px-2.5 text-base sm:text-xs rounded-lg border border-[#1B2A49]/15 bg-white"
                     />
                   </div>
                 </div>
@@ -551,18 +563,18 @@ export function EditAlbumModal({
             </div>
           </div>
 
-          <div className="pt-3 border-t border-[#1B2A49]/10 flex items-center justify-end gap-3">
+          <div className="pt-3 border-t border-[#1B2A49]/10 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] hover:bg-[#FDFBF7]"
+              className="min-h-[44px] sm:min-h-0 px-4 py-2 rounded-xl border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] hover:bg-[#FDFBF7]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="px-5 py-2 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] disabled:opacity-60"
+              className="flex-1 sm:flex-none min-h-[44px] sm:min-h-0 px-5 py-2 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] disabled:opacity-60"
             >
               {saving ? 'Saving...' : 'Save Album Changes'}
             </button>
@@ -576,18 +588,21 @@ export function EditAlbumModal({
 /* ---------------- Edit Story & Photo Titles/Subtitles Modal ---------------- */
 interface EditStoryModalProps {
   story: Story | null;
-  adminToken: string | null;
+  isAuthenticated: boolean;
   onClose: () => void;
-  onSaved: (stories: Story[]) => void;
-  onDeleted: (stories: Story[]) => void;
+  onSaveLocal: (
+    storyId: string,
+    input: UpdateStoryInput
+  ) => { ok: true } | { ok: false; error: string };
+  onDeleteLocal: (storyId: string) => void;
 }
 
 export function EditStoryModal({
   story,
-  adminToken,
+  isAuthenticated,
   onClose,
-  onSaved,
-  onDeleted,
+  onSaveLocal,
+  onDeleteLocal,
 }: EditStoryModalProps) {
   const [title, setTitle] = useState('');
   const [caption, setCaption] = useState('');
@@ -616,7 +631,7 @@ export function EditStoryModal({
     }
   }, [story]);
 
-  if (!story || !adminToken) return null;
+  if (!story || !isAuthenticated) return null;
 
   const toggleValue = (val: CharacterValueId) => {
     setValues((prev) => {
@@ -641,7 +656,7 @@ export function EditStoryModal({
   const handleAddPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
-    const results = await Promise.all(files.map(readFileAsDataUrl));
+    const results = await Promise.all(files.map((f) => compressImageToDataUrl(f)));
     const added: StoryPhoto[] = results
       .filter((u): u is string => Boolean(u))
       .map((url, idx) => ({
@@ -655,7 +670,7 @@ export function EditStoryModal({
     e.target.value = '';
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!title.trim()) {
@@ -664,53 +679,30 @@ export function EditStoryModal({
     }
     setSaving(true);
     try {
-      const res = await fetch(`/api/admin/stories/${encodeURIComponent(story.id)}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
-          title: title.trim(),
-          caption: caption.trim(),
-          evidenceQuote: evidenceQuote.trim(),
-          academicYear,
-          term,
-          stream,
-          wing,
-          values,
-          photos,
-        }),
+      const result = onSaveLocal(story.id, {
+        title: title.trim(),
+        caption: caption.trim(),
+        evidenceQuote: evidenceQuote.trim(),
+        academicYear,
+        term,
+        stream,
+        wing,
+        values,
+        photos,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Could not update story.');
+      if (!result.ok) {
+        setError(result.error);
         return;
       }
-      onSaved(data.stories);
       onClose();
-    } catch {
-      setError('Network error while saving story.');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleDelete = async () => {
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/admin/stories/${encodeURIComponent(story.id)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        onDeleted(data.stories);
-        onClose();
-      }
-    } finally {
-      setSaving(false);
-    }
+  const handleDelete = () => {
+    onDeleteLocal(story.id);
+    onClose();
   };
 
   return (
@@ -718,29 +710,32 @@ export function EditStoryModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Edit story: ${story.title}`}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1B2A49]/60 backdrop-blur-xs p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#1B2A49]/60 backdrop-blur-xs p-0 sm:p-5"
     >
-      <div className="bg-white rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
-        <div className="px-6 pt-5 pb-4 border-b border-[#1B2A49]/10 flex items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold text-[#0F766E]">
-              Admin Editor · Story &amp; Photo Captions
-            </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#1B2A49]">
-              Edit Story &amp; Photographs
-            </h2>
+      <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full max-w-3xl max-h-[92dvh] sm:max-h-[90vh] flex flex-col overflow-hidden pb-safe">
+        <div className="px-4 sm:px-6 pt-3 sm:pt-5 pb-3.5 border-b border-[#1B2A49]/10">
+          <div className="w-10 h-1.5 rounded-full bg-[#1B2A49]/15 mx-auto mb-2.5 sm:hidden" />
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold text-[#0F766E]">
+                Admin Editor · Story &amp; Photo Captions
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#1B2A49]">
+                Edit Story &amp; Photographs
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close story editor"
+              className="w-10 h-10 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[#1B2A49]/65 hover:text-[#1B2A49] hover:bg-[#FDFBF7] shrink-0"
+            >
+              <X className="w-5 h-5 sm:w-4 sm:h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close story editor"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#1B2A49]/60 hover:text-[#1B2A49] hover:bg-[#FDFBF7]"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
-        <form onSubmit={handleSave} className="p-6 overflow-y-auto space-y-4">
+        <form onSubmit={handleSave} className="p-4 sm:p-6 overflow-y-auto space-y-4">
           {error && (
             <p
               role="alert"
@@ -763,7 +758,7 @@ export function EditStoryModal({
               maxLength={100}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full h-10 px-3 text-sm rounded-xl border border-[#1B2A49]/15"
+              className="w-full h-11 sm:h-10 px-3 text-base sm:text-sm rounded-xl border border-[#1B2A49]/15"
             />
           </div>
 
@@ -780,7 +775,7 @@ export function EditStoryModal({
               maxLength={320}
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
-              className="w-full p-3 text-xs rounded-xl border border-[#1B2A49]/15"
+              className="w-full p-3 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15"
             />
           </div>
 
@@ -797,7 +792,7 @@ export function EditStoryModal({
               maxLength={320}
               value={evidenceQuote}
               onChange={(e) => setEvidenceQuote(e.target.value)}
-              className="w-full p-3 text-xs rounded-xl border border-[#1B2A49]/15"
+              className="w-full p-3 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15"
             />
           </div>
 
@@ -813,7 +808,7 @@ export function EditStoryModal({
                 id="edit-story-year"
                 value={academicYear}
                 onChange={(e) => setAcademicYear(e.target.value)}
-                className="w-full h-10 px-2.5 text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
+                className="w-full h-11 sm:h-10 px-2.5 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
               >
                 {ACADEMIC_YEARS.map((y) => (
                   <option key={y} value={y}>
@@ -833,7 +828,7 @@ export function EditStoryModal({
                 id="edit-story-term"
                 value={term}
                 onChange={(e) => setTerm(e.target.value as AcademicTerm)}
-                className="w-full h-10 px-2.5 text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
+                className="w-full h-11 sm:h-10 px-2.5 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
               >
                 {ACADEMIC_TERMS.map((t) => (
                   <option key={t} value={t}>
@@ -853,7 +848,7 @@ export function EditStoryModal({
                 id="edit-story-stream"
                 value={stream}
                 onChange={(e) => setStream(e.target.value as ActivityStream)}
-                className="w-full h-10 px-2.5 text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
+                className="w-full h-11 sm:h-10 px-2.5 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
               >
                 {ACTIVITY_STREAMS.map((s) => (
                   <option key={s} value={s}>
@@ -873,7 +868,7 @@ export function EditStoryModal({
                 id="edit-story-wing"
                 value={wing}
                 onChange={(e) => setWing(e.target.value as ClassWing)}
-                className="w-full h-10 px-2.5 text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
+                className="w-full h-11 sm:h-10 px-2.5 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15 bg-white"
               >
                 {CLASS_WINGS.map((w) => (
                   <option key={w} value={w}>
@@ -896,7 +891,7 @@ export function EditStoryModal({
                     key={val.id}
                     type="button"
                     onClick={() => toggleValue(val.id)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${
+                    className={`min-h-[36px] sm:min-h-0 px-2.5 py-1 rounded-lg text-xs font-medium border ${
                       selected
                         ? 'bg-[#1B2A49] text-white border-[#1B2A49]'
                         : 'bg-white text-[#1B2A49]/80 border-[#1B2A49]/15'
@@ -915,7 +910,7 @@ export function EditStoryModal({
               <span className="text-xs font-semibold text-[#1B2A49]">
                 Photo Titles &amp; Subtitles ({photos.length})
               </span>
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FAF6EE] border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] cursor-pointer hover:bg-[#F3EBD9]">
+              <label className="inline-flex items-center gap-1.5 min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-[#FAF6EE] border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] cursor-pointer hover:bg-[#F3EBD9]">
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Photo</span>
                 <input
@@ -933,8 +928,12 @@ export function EditStoryModal({
                 key={photo.id}
                 className="flex flex-col sm:flex-row items-start gap-3 p-3 rounded-xl border border-[#1B2A49]/10 bg-[#FDFBF7]/70"
               >
-                <div className="w-24 aspect-[4/3] rounded-lg overflow-hidden bg-[#EAE1D2] shrink-0">
-                  <SafeImage src={photo.url} alt={photo.alt} className="w-full h-full object-cover" />
+                <div className="w-full sm:w-24 aspect-[16/9] sm:aspect-[4/3] rounded-lg overflow-hidden bg-[#EAE1D2] shrink-0">
+                  <SafeImage
+                    src={photo.url}
+                    alt={photo.alt}
+                    className="w-full h-full object-cover"
+                  />
                 </div>
                 <div className="flex-1 w-full space-y-2">
                   <div className="flex items-center gap-2">
@@ -946,7 +945,7 @@ export function EditStoryModal({
                         handleUpdatePhotoField(photo.id, 'title', e.target.value)
                       }
                       placeholder={`Photo ${idx + 1} title`}
-                      className="flex-1 h-9 px-2.5 text-xs font-medium rounded-lg border border-[#1B2A49]/15 bg-white"
+                      className="flex-1 min-w-0 h-10 sm:h-9 px-2.5 text-base sm:text-xs font-medium rounded-lg border border-[#1B2A49]/15 bg-white"
                     />
                     {photos.length > 1 && (
                       <button
@@ -955,7 +954,7 @@ export function EditStoryModal({
                           setPhotos((prev) => prev.filter((p) => p.id !== photo.id))
                         }
                         aria-label={`Remove story photo ${idx + 1}`}
-                        className="w-9 h-9 rounded-lg border border-[#1B2A49]/15 text-[#991B1B] hover:bg-[#FEF2F2] flex items-center justify-center shrink-0"
+                        className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg border border-[#1B2A49]/15 text-[#991B1B] hover:bg-[#FEF2F2] flex items-center justify-center shrink-0"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -969,19 +968,19 @@ export function EditStoryModal({
                       handleUpdatePhotoField(photo.id, 'caption', e.target.value)
                     }
                     placeholder="Photo subtitle / caption..."
-                    className="w-full h-9 px-2.5 text-xs rounded-lg border border-[#1B2A49]/15 bg-white"
+                    className="w-full h-10 sm:h-9 px-2.5 text-base sm:text-xs rounded-lg border border-[#1B2A49]/15 bg-white"
                   />
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="pt-3 border-t border-[#1B2A49]/10 flex flex-wrap items-center justify-between gap-3">
+          <div className="pt-3 border-t border-[#1B2A49]/10 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5">
             <button
               type="button"
               onClick={handleDelete}
               disabled={saving}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#FCA5A5] text-xs font-semibold text-[#991B1B] hover:bg-[#FEF2F2]"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3.5 py-2 rounded-xl border border-[#FCA5A5] text-xs font-semibold text-[#991B1B] hover:bg-[#FEF2F2]"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Remove Story</span>
@@ -991,14 +990,14 @@ export function EditStoryModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-xl border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] hover:bg-[#FDFBF7]"
+                className="min-h-[44px] sm:min-h-0 px-4 py-2 rounded-xl border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] hover:bg-[#FDFBF7]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-5 py-2 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] disabled:opacity-60"
+                className="flex-1 sm:flex-none min-h-[44px] sm:min-h-0 px-5 py-2 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] disabled:opacity-60"
               >
                 {saving ? 'Saving...' : 'Save Story Changes'}
               </button>
@@ -1014,20 +1013,19 @@ export function EditStoryModal({
 interface EditSchoolCoverModalProps {
   isOpen: boolean;
   currentCoverUrl: string;
-  adminToken: string | null;
+  isAuthenticated: boolean;
   onClose: () => void;
-  onSaved: (nextCoverUrl: string) => void;
+  onSaveLocal: (coverUrl: string) => { ok: true } | { ok: false; error: string };
 }
 
 export function EditSchoolCoverModal({
   isOpen,
   currentCoverUrl,
-  adminToken,
+  isAuthenticated,
   onClose,
-  onSaved,
+  onSaveLocal,
 }: EditSchoolCoverModalProps) {
   const [selectedUrl, setSelectedUrl] = useState(currentCoverUrl);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1037,41 +1035,25 @@ export function EditSchoolCoverModal({
     }
   }, [isOpen, currentCoverUrl]);
 
-  if (!isOpen || !adminToken) return null;
+  if (!isOpen || !isAuthenticated) return null;
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const dataUrl = await readFileAsDataUrl(file);
+    const dataUrl = await compressImageToDataUrl(file, 1280, 0.8);
     if (dataUrl) setSelectedUrl(dataUrl);
     e.target.value = '';
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
     setError(null);
-    try {
-      const res = await fetch('/api/admin/school-cover', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ coverUrl: selectedUrl }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Could not update campus cover photo.');
-        return;
-      }
-      onSaved(data.schoolCoverUrl);
-      onClose();
-    } catch {
-      setError('Network error updating campus cover.');
-    } finally {
-      setSaving(false);
+    const result = onSaveLocal(selectedUrl);
+    if (!result.ok) {
+      setError(result.error);
+      return;
     }
+    onClose();
   };
 
   return (
@@ -1079,29 +1061,32 @@ export function EditSchoolCoverModal({
       role="dialog"
       aria-modal="true"
       aria-label="Change School Cover Photo"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1B2A49]/60 backdrop-blur-xs p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#1B2A49]/60 backdrop-blur-xs p-0 sm:p-5"
     >
-      <div className="bg-white rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full max-w-xl overflow-hidden">
-        <div className="px-6 pt-5 pb-4 border-b border-[#1B2A49]/10 flex items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold text-[#0F766E]">
-              Admin Appearance Control
-            </p>
-            <h2 className="font-display text-2xl font-semibold text-[#1B2A49]">
-              Change School Cover Photo
-            </h2>
+      <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full max-w-xl overflow-hidden pb-safe">
+        <div className="px-4 sm:px-6 pt-3 sm:pt-5 pb-3.5 border-b border-[#1B2A49]/10">
+          <div className="w-10 h-1.5 rounded-full bg-[#1B2A49]/15 mx-auto mb-2.5 sm:hidden" />
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold text-[#0F766E]">
+                Admin Appearance Control
+              </p>
+              <h2 className="font-display text-2xl font-semibold text-[#1B2A49]">
+                Change School Cover Photo
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close cover editor"
+              className="w-10 h-10 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[#1B2A49]/65 hover:text-[#1B2A49]"
+            >
+              <X className="w-5 h-5 sm:w-4 sm:h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close cover editor"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#1B2A49]/60 hover:text-[#1B2A49]"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
-        <form onSubmit={handleSave} className="p-6 space-y-4">
+        <form onSubmit={handleSave} className="p-4 sm:p-6 space-y-4">
           {error && (
             <p
               role="alert"
@@ -1119,11 +1104,11 @@ export function EditSchoolCoverModal({
             />
           </div>
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-[#1B2A49]/75">
-              Choose from school photographs or upload a new banner:
+              Choose a school photo or upload a banner:
             </span>
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FAF6EE] border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] cursor-pointer hover:bg-[#F3EBD9]">
+            <label className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-[#FAF6EE] border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] cursor-pointer hover:bg-[#F3EBD9]">
               <Upload className="w-3.5 h-3.5" />
               <span>Upload Cover</span>
               <input
@@ -1145,7 +1130,9 @@ export function EditSchoolCoverModal({
                   onClick={() => setSelectedUrl(sample.url)}
                   title={sample.label}
                   className={`relative aspect-[4/3] rounded-lg overflow-hidden border-2 ${
-                    active ? 'border-[#0F766E]' : 'border-transparent opacity-80 hover:opacity-100'
+                    active
+                      ? 'border-[#0F766E]'
+                      : 'border-transparent opacity-80 hover:opacity-100'
                   }`}
                 >
                   <SafeImage
@@ -1167,16 +1154,15 @@ export function EditSchoolCoverModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49]"
+              className="min-h-[44px] sm:min-h-0 px-4 py-2 rounded-xl border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49]"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={saving}
-              className="px-5 py-2 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] disabled:opacity-60"
+              className="flex-1 sm:flex-none min-h-[44px] sm:min-h-0 px-5 py-2 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63]"
             >
-              {saving ? 'Updating...' : 'Save Cover Photo'}
+              Save Cover Photo
             </button>
           </div>
         </form>
@@ -1189,20 +1175,19 @@ export function EditSchoolCoverModal({
 interface AddThemeModalProps {
   isOpen: boolean;
   themes: string[];
-  adminToken: string | null;
+  isAuthenticated: boolean;
   onClose: () => void;
-  onThemesUpdated: (themes: string[]) => void;
+  onAddThemeLocal: (theme: string) => { ok: true } | { ok: false; error: string };
 }
 
 export function AddThemeModal({
   isOpen,
   themes,
-  adminToken,
+  isAuthenticated,
   onClose,
-  onThemesUpdated,
+  onAddThemeLocal,
 }: AddThemeModalProps) {
   const [themeInput, setThemeInput] = useState('');
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1212,38 +1197,22 @@ export function AddThemeModal({
     }
   }, [isOpen]);
 
-  if (!isOpen || !adminToken) return null;
+  if (!isOpen || !isAuthenticated) return null;
 
-  const handleAdd = async (e: React.FormEvent) => {
+  const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = normalizeThemeName(themeInput);
     if (cleaned.length < 2) {
       setError('Theme name must be at least 2 characters.');
       return;
     }
-    setSaving(true);
     setError(null);
-    try {
-      const res = await fetch('/api/admin/themes', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ theme: cleaned }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Could not add theme.');
-        return;
-      }
-      onThemesUpdated(data.themes);
-      setThemeInput('');
-    } catch {
-      setError('Network error adding theme.');
-    } finally {
-      setSaving(false);
+    const result = onAddThemeLocal(cleaned);
+    if (!result.ok) {
+      setError(result.error);
+      return;
     }
+    setThemeInput('');
   };
 
   return (
@@ -1251,29 +1220,32 @@ export function AddThemeModal({
       role="dialog"
       aria-modal="true"
       aria-label="Manage Gallery Themes"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1B2A49]/60 backdrop-blur-xs p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#1B2A49]/60 backdrop-blur-xs p-0 sm:p-5"
     >
-      <div className="bg-white rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full max-w-md overflow-hidden">
-        <div className="px-6 pt-5 pb-4 border-b border-[#1B2A49]/10 flex items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold text-[#0F766E]">
-              Admin Curatorial Themes
-            </p>
-            <h2 className="font-display text-2xl font-semibold text-[#1B2A49]">
-              Add &amp; Manage Themes
-            </h2>
+      <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full max-w-md overflow-hidden pb-safe">
+        <div className="px-4 sm:px-6 pt-3 sm:pt-5 pb-3.5 border-b border-[#1B2A49]/10">
+          <div className="w-10 h-1.5 rounded-full bg-[#1B2A49]/15 mx-auto mb-2.5 sm:hidden" />
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold text-[#0F766E]">
+                Admin Curatorial Themes
+              </p>
+              <h2 className="font-display text-2xl font-semibold text-[#1B2A49]">
+                Add &amp; Manage Themes
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close theme manager"
+              className="w-10 h-10 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[#1B2A49]/65 hover:text-[#1B2A49]"
+            >
+              <X className="w-5 h-5 sm:w-4 sm:h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close theme manager"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#1B2A49]/60 hover:text-[#1B2A49]"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
-        <div className="p-6 space-y-4">
+        <div className="p-4 sm:p-6 space-y-4">
           <form onSubmit={handleAdd} className="flex items-center gap-2">
             <input
               type="text"
@@ -1282,14 +1254,13 @@ export function AddThemeModal({
               value={themeInput}
               onChange={(e) => setThemeInput(e.target.value)}
               placeholder="e.g., Robotics & Innovation"
-              className="flex-1 h-10 px-3 text-xs rounded-xl border border-[#1B2A49]/15 focus:outline-none focus:ring-2 focus:ring-[#1B2A49]/25"
+              className="flex-1 min-w-0 h-11 sm:h-10 px-3 text-base sm:text-xs rounded-xl border border-[#1B2A49]/15 focus:outline-none focus:ring-2 focus:ring-[#1B2A49]/25"
             />
             <button
               type="submit"
-              disabled={saving}
-              className="h-10 px-4 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] disabled:opacity-60 whitespace-nowrap"
+              className="h-11 sm:h-10 px-4 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] whitespace-nowrap shrink-0"
             >
-              {saving ? 'Adding...' : 'Add Theme'}
+              Add Theme
             </button>
           </form>
 
@@ -1309,7 +1280,6 @@ export function AddThemeModal({
                   key={t}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF6EE] border border-[#1B2A49]/12 text-xs font-medium text-[#1B2A49]"
                 >
-                  <Pencil className="w-3 h-3 text-[#0F766E] hidden" />
                   <span>{t}</span>
                 </span>
               ))}
@@ -1320,7 +1290,7 @@ export function AddThemeModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/12 text-xs font-semibold text-[#1B2A49]"
+              className="min-h-[42px] sm:min-h-0 px-4 py-2 rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/12 text-xs font-semibold text-[#1B2A49]"
             >
               Done
             </button>

@@ -23,10 +23,6 @@ import { TermJourneyView } from './components/TermJourneyView';
 import {
   ACADEMIC_YEARS,
   CHARACTER_VALUES,
-  DEFAULT_THEMES,
-  INITIAL_ALBUMS,
-  INITIAL_MILESTONES,
-  INITIAL_STORIES,
   SCHOOL_INFO,
   STORY_HIGHLIGHTS,
 } from './data/schoolData';
@@ -43,18 +39,36 @@ import type {
   SubmissionKind,
 } from './types/gallery';
 import { DEFAULT_FILTERS, filterStories } from './utils/galleryLogic';
+import {
+  type CreateSubmissionInput,
+  type LocalGalleryState,
+  type UpdateAlbumInput,
+  type UpdateStoryInput,
+  addLocalTheme,
+  approveLocalSubmission,
+  claimLocalAdmin,
+  createLocalSubmission,
+  createSeedGalleryState,
+  deleteLocalStory,
+  getPendingCount,
+  loadGalleryState,
+  rejectLocalSubmission,
+  saveGalleryState,
+  toggleLocalReaction,
+  updateLocalAlbum,
+  updateLocalSchoolCover,
+  updateLocalStory,
+  verifyLocalAdminLogin,
+} from './utils/localGalleryStore';
 
 const SAVED_STORAGE_KEY = 'sai_anandam_saved_stories_v1';
 const REACTIONS_STORAGE_KEY = 'sai_anandam_reactions_v1';
 
 export default function App() {
   const [activeNav, setActiveNav] = useState<NavSection>('home');
-  const [stories, setStories] = useState<Story[]>(INITIAL_STORIES);
-  const [albums, setAlbums] = useState<Album[]>(INITIAL_ALBUMS);
-  const [milestones, setMilestones] = useState<Milestone[]>(INITIAL_MILESTONES);
-  const [themes, setThemes] = useState<string[]>(DEFAULT_THEMES);
-  const [schoolCoverUrl, setSchoolCoverUrl] = useState<string>(SCHOOL_INFO.campusImage);
-  const [pendingCount, setPendingCount] = useState<number>(0);
+  const [galleryState, setGalleryState] = useState<LocalGalleryState>(() =>
+    typeof window !== 'undefined' ? loadGalleryState() : createSeedGalleryState()
+  );
 
   const [filters, setFilters] = useState<FeedFilters>(DEFAULT_FILTERS);
   const [savedIds, setSavedIds] = useState<string[]>(() => {
@@ -80,8 +94,8 @@ export default function App() {
   const [activeHighlightIndex, setActiveHighlightIndex] = useState<number | null>(null);
   const [viewedHighlightIds, setViewedHighlightIds] = useState<string[]>([]);
 
-  // Admin session token held strictly in memory
-  const [adminToken, setAdminToken] = useState<string | null>(null);
+  // Local Admin session kept strictly in React memory
+  const [signedInAdminId, setSignedInAdminId] = useState<string | null>(null);
 
   // Modals
   const [submissionOpen, setSubmissionOpen] = useState(false);
@@ -106,28 +120,17 @@ export default function App() {
     title: '',
   });
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/api/gallery')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!data || cancelled) return;
-        if (Array.isArray(data.stories)) setStories(data.stories);
-        if (Array.isArray(data.albums)) setAlbums(data.albums);
-        if (Array.isArray(data.milestones)) setMilestones(data.milestones);
-        if (Array.isArray(data.themes) && data.themes.length > 0) setThemes(data.themes);
-        if (typeof data.schoolCoverUrl === 'string' && data.schoolCoverUrl) {
-          setSchoolCoverUrl(data.schoolCoverUrl);
-        }
-        if (typeof data.pendingCount === 'number') setPendingCount(data.pendingCount);
-      })
-      .catch(() => {
-        // Keep initial seed data cleanly if API is temporarily unavailable
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const commitGalleryState = useCallback(
+    (nextState: LocalGalleryState): { ok: boolean; error?: string } => {
+      const persisted = saveGalleryState(nextState);
+      if (!persisted.ok) {
+        return persisted;
+      }
+      setGalleryState(nextState);
+      return { ok: true };
+    },
+    []
+  );
 
   useEffect(() => {
     try {
@@ -144,6 +147,10 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [userReactionsMap]);
+
+  const { stories, albums, milestones, themes, schoolCoverUrl, submissions } = galleryState;
+  const pendingCount = useMemo(() => getPendingCount(galleryState), [galleryState]);
+  const isAdminAuthenticated = Boolean(signedInAdminId);
 
   const availableYears = useMemo(() => {
     const yearSet = new Set<string>(ACADEMIC_YEARS);
@@ -177,9 +184,8 @@ export default function App() {
     );
   };
 
-  const handleReact = async (storyId: string, reaction: ReactionKey) => {
+  const handleReact = (storyId: string, reaction: ReactionKey) => {
     const currentlyActive = Boolean(userReactionsMap[storyId]?.[reaction]);
-
     setUserReactionsMap((prev) => ({
       ...prev,
       [storyId]: {
@@ -187,43 +193,109 @@ export default function App() {
         [reaction]: !currentlyActive,
       },
     }));
-    setStories((prev) =>
-      prev.map((story) => {
-        if (story.id !== storyId) return story;
-        const curr = story.reactions[reaction] ?? 0;
-        return {
-          ...story,
-          reactions: {
-            ...story.reactions,
-            [reaction]: currentlyActive ? Math.max(0, curr - 1) : curr + 1,
-          },
-        };
-      })
-    );
-
-    try {
-      const res = await fetch(`/api/stories/${encodeURIComponent(storyId)}/react`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reaction, active: currentlyActive }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.story) {
-          setStories((prev) =>
-            prev.map((s) => (s.id === storyId ? data.story : s))
-          );
-        }
-      }
-    } catch {
-      // Retain optimistic state on transient error
-    }
+    const nextState = toggleLocalReaction(galleryState, storyId, reaction, currentlyActive);
+    saveGalleryState(nextState);
+    setGalleryState(nextState);
   };
 
   const handleOpenComposer = (kind: SubmissionKind, albumId?: string) => {
     setSubmissionKind(kind);
     setSubmissionAlbumId(albumId);
     setSubmissionOpen(true);
+  };
+
+  const handleCreateSubmission = (input: CreateSubmissionInput) => {
+    const result = createLocalSubmission(galleryState, input);
+    if (!result.ok) {
+      return result;
+    }
+    const saved = commitGalleryState(result.state);
+    if (!saved.ok) {
+      return { ok: false as const, error: saved.error || 'Could not save submission.' };
+    }
+    return { ok: true as const, pendingCount: result.pendingCount };
+  };
+
+  const handleAdminClaim = async (adminId: string, password: string) => {
+    const result = await claimLocalAdmin(galleryState, adminId, password);
+    if (!result.ok) return result;
+    const saved = commitGalleryState(result.state);
+    if (!saved.ok) {
+      return { ok: false as const, error: saved.error || 'Could not save admin credentials.' };
+    }
+    setSignedInAdminId(result.adminId);
+    return { ok: true as const, adminId: result.adminId };
+  };
+
+  const handleAdminLogin = async (adminId: string, password: string) => {
+    const result = await verifyLocalAdminLogin(galleryState, adminId, password);
+    if (!result.ok) return result;
+    setSignedInAdminId(result.adminId);
+    return { ok: true as const, adminId: result.adminId };
+  };
+
+  const handleAdminLogout = () => {
+    setSignedInAdminId(null);
+    setEditingAlbum(null);
+    setEditingStory(null);
+    setEditingCoverOpen(false);
+    setAddThemeOpen(false);
+  };
+
+  const handleApproveSubmission = (id: string) => {
+    const result = approveLocalSubmission(galleryState, id);
+    if (!result.ok) return;
+    commitGalleryState(result.state);
+  };
+
+  const handleRejectSubmission = (id: string) => {
+    const result = rejectLocalSubmission(galleryState, id);
+    commitGalleryState(result.state);
+  };
+
+  const handleSaveAlbum = (albumId: string, input: UpdateAlbumInput) => {
+    const result = updateLocalAlbum(galleryState, albumId, input);
+    if (!result.ok) return result;
+    const saved = commitGalleryState(result.state);
+    if (!saved.ok) {
+      return { ok: false as const, error: saved.error || 'Could not save album changes.' };
+    }
+    return { ok: true as const };
+  };
+
+  const handleSaveStory = (storyId: string, input: UpdateStoryInput) => {
+    const result = updateLocalStory(galleryState, storyId, input);
+    if (!result.ok) return result;
+    const saved = commitGalleryState(result.state);
+    if (!saved.ok) {
+      return { ok: false as const, error: saved.error || 'Could not save story changes.' };
+    }
+    return { ok: true as const };
+  };
+
+  const handleDeleteStory = (storyId: string) => {
+    const nextState = deleteLocalStory(galleryState, storyId);
+    commitGalleryState(nextState);
+  };
+
+  const handleSaveSchoolCover = (coverUrl: string) => {
+    const result = updateLocalSchoolCover(galleryState, coverUrl);
+    if (!result.ok) return result;
+    const saved = commitGalleryState(result.state);
+    if (!saved.ok) {
+      return { ok: false as const, error: saved.error || 'Could not save cover photo.' };
+    }
+    return { ok: true as const };
+  };
+
+  const handleAddTheme = (rawTheme: string) => {
+    const result = addLocalTheme(galleryState, rawTheme);
+    if (!result.ok) return result;
+    const saved = commitGalleryState(result.state);
+    if (!saved.ok) {
+      return { ok: false as const, error: saved.error || 'Could not save new theme.' };
+    }
+    return { ok: true as const };
   };
 
   const handleSelectMilestone = (milestone: Milestone) => {
@@ -266,24 +338,8 @@ export default function App() {
     );
   }, []);
 
-  const handleAdminLogout = async () => {
-    if (adminToken) {
-      await fetch('/api/admin/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      }).catch(() => {});
-    }
-    setAdminToken(null);
-    setEditingAlbum(null);
-    setEditingStory(null);
-    setEditingCoverOpen(false);
-    setAddThemeOpen(false);
-  };
-
-  const isAdminAuthenticated = Boolean(adminToken);
-
   return (
-    <div className="min-h-screen flex flex-col bg-[#FDFBF7] text-[#1B2A49]">
+    <div className="min-h-dvh flex flex-col bg-[#FDFBF7] text-[#1B2A49] pb-16 md:pb-0">
       <Header
         activeNav={activeNav}
         onSelectNav={(nav) => {
@@ -305,7 +361,7 @@ export default function App() {
         />
       )}
 
-      <main className="flex-1">
+      <main className="flex-1 min-w-0">
         {activeNav === 'home' && (
           <HomeFeedView
             stories={filteredStories}
@@ -367,8 +423,8 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-[#1B2A49]/10 bg-[#FDFBF7] mt-12">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#1B2A49]/65">
+      <footer className="border-t border-[#1B2A49]/10 bg-[#FDFBF7] mt-8 sm:mt-12">
+        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-5 pb-8 md:pb-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#1B2A49]/65 text-center sm:text-left">
           <div className="flex items-center gap-2.5">
             <SchoolLogo className="w-7 h-7 shrink-0" />
             <p>
@@ -378,7 +434,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setPrivacyOpen(true)}
-            className="text-xs font-medium text-[#1B2A49]/75 hover:text-[#1B2A49] hover:underline whitespace-nowrap shrink-0"
+            className="text-xs font-medium text-[#1B2A49]/75 hover:text-[#1B2A49] hover:underline whitespace-nowrap shrink-0 min-h-[36px] flex items-center"
           >
             Child-First Privacy &amp; Parental Consent Enforced
           </button>
@@ -405,58 +461,57 @@ export default function App() {
         initialAlbumId={submissionAlbumId}
         albums={albums}
         onClose={() => setSubmissionOpen(false)}
-        onSubmitted={(nextPending) => setPendingCount(nextPending)}
+        onSubmitLocal={handleCreateSubmission}
       />
 
       {/* Admin Portal (Sign In & Moderation Queue) */}
       <AdminModal
         isOpen={adminModalOpen}
-        adminToken={adminToken}
+        isAuthenticated={isAdminAuthenticated}
+        needsSetup={!galleryState.adminCredential}
+        signedInAdminId={signedInAdminId}
+        submissions={submissions}
         stories={stories}
         onClose={() => setAdminModalOpen(false)}
-        onAuthenticated={(token) => setAdminToken(token)}
+        onClaimAdmin={handleAdminClaim}
+        onLoginAdmin={handleAdminLogin}
         onLoggedOut={handleAdminLogout}
-        onGalleryUpdated={(payload) => {
-          if (payload.stories) setStories(payload.stories);
-          if (payload.albums) setAlbums(payload.albums);
-          if (typeof payload.pendingCount === 'number') setPendingCount(payload.pendingCount);
-        }}
+        onApproveSubmission={handleApproveSubmission}
+        onRejectSubmission={handleRejectSubmission}
+        onDeleteStory={handleDeleteStory}
       />
 
       {/* Admin Inline Edit Modals */}
       <EditAlbumModal
         album={editingAlbum}
-        adminToken={adminToken}
+        isAuthenticated={isAdminAuthenticated}
         themes={themes}
         onClose={() => setEditingAlbum(null)}
-        onSaved={(payload) => {
-          setAlbums(payload.albums);
-          setThemes(payload.themes);
-        }}
+        onSaveLocal={handleSaveAlbum}
       />
 
       <EditStoryModal
         story={editingStory}
-        adminToken={adminToken}
+        isAuthenticated={isAdminAuthenticated}
         onClose={() => setEditingStory(null)}
-        onSaved={(nextStories) => setStories(nextStories)}
-        onDeleted={(nextStories) => setStories(nextStories)}
+        onSaveLocal={handleSaveStory}
+        onDeleteLocal={handleDeleteStory}
       />
 
       <EditSchoolCoverModal
         isOpen={editingCoverOpen}
         currentCoverUrl={schoolCoverUrl}
-        adminToken={adminToken}
+        isAuthenticated={isAdminAuthenticated}
         onClose={() => setEditingCoverOpen(false)}
-        onSaved={(nextUrl) => setSchoolCoverUrl(nextUrl)}
+        onSaveLocal={handleSaveSchoolCover}
       />
 
       <AddThemeModal
         isOpen={addThemeOpen}
         themes={themes}
-        adminToken={adminToken}
+        isAuthenticated={isAdminAuthenticated}
         onClose={() => setAddThemeOpen(false)}
-        onThemesUpdated={(nextThemes) => setThemes(nextThemes)}
+        onAddThemeLocal={handleAddTheme}
       />
 
       {/* Album Detail & Lightbox & Privacy */}
