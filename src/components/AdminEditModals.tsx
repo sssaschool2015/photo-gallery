@@ -36,14 +36,24 @@ import type {
   StoryPhoto,
 } from '../types/gallery';
 import {
-  isSafeCloudUrl,
   makeInitials,
   reorderItems,
   sanitizeFirestoreId,
 } from '../utils/firestorePayloads';
 import { formatReadableDate, normalizeThemeName } from '../utils/galleryLogic';
-import { uploadGalleryImage } from '../services/galleryService';
+import { compressImageToDataUrl, isSafePhotoUrl } from '../utils/localGalleryStore';
 import { SafeImage } from './SchoolLogo';
+
+async function uploadLocalImage(
+  file: File,
+  _folder?: string
+): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  const dataUrl = await compressImageToDataUrl(file);
+  if (!dataUrl || !isSafePhotoUrl(dataUrl)) {
+    return { ok: false, error: 'Could not process the selected image file.' };
+  }
+  return { ok: true, url: dataUrl };
+}
 
 /* ---------------- Inline Host Admin Bar ---------------- */
 interface AdminBarProps {
@@ -206,7 +216,7 @@ export function EditPhotoModal({
     setUploading(true);
     try {
       const folder = context.sourceType === 'album' ? 'albums' : 'stories';
-      const res = await uploadGalleryImage(file, folder);
+      const res = await uploadLocalImage(file, folder);
       if (!res.ok) {
         setError(res.error);
         return;
@@ -221,7 +231,7 @@ export function EditPhotoModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!isSafeCloudUrl(url)) {
+    if (!isSafePhotoUrl(url)) {
       setError('Please enter a valid https:// image URL, upload a photo, or choose one from the campus library.');
       return;
     }
@@ -508,7 +518,7 @@ export function EditAlbumModal({
     setError(null);
     setUploading(true);
     try {
-      const res = await uploadGalleryImage(file, 'albums');
+      const res = await uploadLocalImage(file, 'albums');
       if (!res.ok) {
         setError(res.error);
         return;
@@ -528,7 +538,7 @@ export function EditAlbumModal({
     try {
       const added: AlbumPhotoItem[] = [];
       for (let i = 0; i < files.length; i += 1) {
-        const res = await uploadGalleryImage(files[i], 'albums');
+        const res = await uploadLocalImage(files[i], 'albums');
         if (!res.ok) {
           setError(res.error);
           break;
@@ -551,7 +561,7 @@ export function EditAlbumModal({
   };
 
   const handleAddPhotoByUrl = () => {
-    if (!isSafeCloudUrl(newPhotoUrl)) {
+    if (!isSafePhotoUrl(newPhotoUrl)) {
       setError('Enter a valid https:// image URL or /src/assets/... path.');
       return;
     }
@@ -586,7 +596,7 @@ export function EditAlbumModal({
       setError('Album name is required.');
       return;
     }
-    const validPhotos = photos.filter((p) => isSafeCloudUrl(p.url));
+    const validPhotos = photos.filter((p) => isSafePhotoUrl(p.url));
     if (validPhotos.length === 0) {
       setError('Please include at least 1 valid photograph URL.');
       return;
@@ -606,7 +616,7 @@ export function EditAlbumModal({
           academicYear,
           term,
           wing,
-          coverUrl: isSafeCloudUrl(coverUrl) ? coverUrl.trim() : validPhotos[0].url,
+          coverUrl: isSafePhotoUrl(coverUrl) ? coverUrl.trim() : validPhotos[0].url,
           photos: validPhotos,
         },
         !album,
@@ -1113,7 +1123,7 @@ export function EditStoryModal({
     try {
       const added: StoryPhoto[] = [];
       for (let i = 0; i < files.length; i += 1) {
-        const res = await uploadGalleryImage(files[i], 'stories');
+        const res = await uploadLocalImage(files[i], 'stories');
         if (!res.ok) {
           setError(res.error);
           break;
@@ -1136,7 +1146,7 @@ export function EditStoryModal({
   };
 
   const handleAddPhotoByUrl = () => {
-    if (!isSafeCloudUrl(newPhotoUrl)) {
+    if (!isSafePhotoUrl(newPhotoUrl)) {
       setError('Enter a valid https:// image URL or /src/assets/... path.');
       return;
     }
@@ -1163,7 +1173,7 @@ export function EditStoryModal({
       setError('Story title is required.');
       return;
     }
-    const validPhotos = photos.filter((p) => isSafeCloudUrl(p.url));
+    const validPhotos = photos.filter((p) => isSafePhotoUrl(p.url));
     if (validPhotos.length === 0) {
       setError('Please include at least 1 valid photograph URL.');
       return;
@@ -1638,7 +1648,7 @@ export function EditSchoolCoverModal({
     setError(null);
     setUploading(true);
     try {
-      const res = await uploadGalleryImage(file, 'covers');
+      const res = await uploadLocalImage(file, 'covers');
       if (!res.ok) {
         setError(res.error);
         return;
@@ -1653,7 +1663,7 @@ export function EditSchoolCoverModal({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!isSafeCloudUrl(selectedUrl)) {
+    if (!isSafePhotoUrl(selectedUrl)) {
       setError('Please enter a valid https:// URL or choose a campus photo.');
       return;
     }

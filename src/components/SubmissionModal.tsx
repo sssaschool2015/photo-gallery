@@ -1,14 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  Eye,
-  EyeOff,
   FolderPlus,
   ImagePlus,
-  LogOut,
-  MailCheck,
-  RefreshCw,
-  ShieldCheck,
   Trash2,
   Upload,
   X,
@@ -31,9 +25,13 @@ import type {
   StoryPhoto,
   SubmissionKind,
 } from '../types/gallery';
-import { isSafeCloudUrl, sanitizeFirestoreId } from '../utils/firestorePayloads';
+import { sanitizeFirestoreId } from '../utils/firestorePayloads';
 import { formatReadableDate, validateSubmissionDraft } from '../utils/galleryLogic';
-import { type CreateSubmissionDraft, uploadGalleryImage } from '../services/galleryService';
+import {
+  type CreateSubmissionInput,
+  compressImageToDataUrl,
+  isSafePhotoUrl,
+} from '../utils/localGalleryStore';
 import { SafeImage } from './SchoolLogo';
 
 interface SubmissionModalProps {
@@ -41,22 +39,8 @@ interface SubmissionModalProps {
   initialKind: SubmissionKind;
   initialAlbumId?: string;
   albums: Album[];
-  isSignedIn: boolean;
-  isEmailVerified: boolean;
-  userEmail: string | null;
-  onPasswordSignIn: (
-    id: string,
-    password: string
-  ) => Promise<{ ok: true } | { ok: false; error: string }>;
-  onRegisterAccount: (
-    email: string,
-    password: string
-  ) => Promise<{ ok: true } | { ok: false; error: string }>;
-  onResendVerification: () => Promise<{ ok: true } | { ok: false; error: string }>;
-  onRefreshVerification: () => Promise<boolean>;
-  onSignOut: () => Promise<void>;
   onClose: () => void;
-  onSubmitCloud: (draft: CreateSubmissionDraft) => Promise<void>;
+  onSubmit: (draft: CreateSubmissionInput) => Promise<void>;
 }
 
 export function SubmissionModal({
@@ -64,16 +48,8 @@ export function SubmissionModal({
   initialKind,
   initialAlbumId,
   albums,
-  isSignedIn,
-  isEmailVerified,
-  userEmail,
-  onPasswordSignIn,
-  onRegisterAccount,
-  onResendVerification,
-  onRefreshVerification,
-  onSignOut,
   onClose,
-  onSubmitCloud,
+  onSubmit,
 }: SubmissionModalProps) {
   const [kind, setKind] = useState<SubmissionKind>(initialKind);
   const [submitterName, setSubmitterName] = useState('');
@@ -94,12 +70,6 @@ export function SubmissionModal({
   const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
-  const [authInfo, setAuthInfo] = useState<string | null>(null);
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
-  const [authId, setAuthId] = useState('');
-  const [authPassword, setAuthPassword] = useState('');
-  const [showAuthPassword, setShowAuthPassword] = useState(false);
-  const [authBusy, setAuthBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
 
@@ -107,13 +77,11 @@ export function SubmissionModal({
     if (isOpen) {
       setKind(initialKind);
       setTargetAlbumId(initialAlbumId || albums[0]?.id || '');
-      if (userEmail && !contact) setContact(userEmail);
       setErrors({});
       setFormError(null);
-      setAuthInfo(null);
       setSubmittedSuccess(false);
     }
-  }, [isOpen, initialKind, initialAlbumId, albums, userEmail]);
+  }, [isOpen, initialKind, initialAlbumId, albums]);
 
   if (!isOpen) return null;
 
@@ -135,15 +103,15 @@ export function SubmissionModal({
       const chosen = files.slice(0, remainingSlots);
       const uploaded: StoryPhoto[] = [];
       for (let i = 0; i < chosen.length; i += 1) {
-        const res = await uploadGalleryImage(chosen[i], 'submissions');
-        if (!res.ok) {
-          setFormError(res.error);
+        const dataUrl = await compressImageToDataUrl(chosen[i]);
+        if (!dataUrl || !isSafePhotoUrl(dataUrl)) {
+          setFormError('Could not process one of the selected image files.');
           break;
         }
         const baseName = chosen[i].name.replace(/\.[^.]+$/, '');
         uploaded.push({
           id: sanitizeFirestoreId(`up-${Date.now()}-${i}`, 'photo'),
-          url: res.url,
+          url: dataUrl,
           title: baseName.slice(0, 80),
           caption: '',
           alt: baseName.slice(0, 120),
@@ -159,7 +127,7 @@ export function SubmissionModal({
   };
 
   const handleAddUrlPhoto = () => {
-    if (!isSafeCloudUrl(photoUrlInput)) {
+    if (!isSafePhotoUrl(photoUrlInput)) {
       setFormError('Please enter a valid https:// image URL.');
       return;
     }
@@ -199,56 +167,6 @@ export function SubmissionModal({
     if (formatted.academicYear) setAcademicYear(formatted.academicYear);
   };
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    setAuthInfo(null);
-    setAuthBusy(true);
-    try {
-      const res =
-        authMode === 'signin'
-          ? await onPasswordSignIn(authId, authPassword)
-          : await onRegisterAccount(authId, authPassword);
-      if (!res.ok) {
-        setFormError(res.error);
-      } else {
-        setAuthPassword('');
-        if (authMode === 'signup') {
-          setAuthInfo('Account created. Check your inbox to verify your email.');
-        }
-      }
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleResend = async () => {
-    setFormError(null);
-    setAuthInfo(null);
-    setAuthBusy(true);
-    try {
-      const res = await onResendVerification();
-      if (!res.ok) setFormError(res.error);
-      else setAuthInfo(`Verification link sent to ${userEmail}.`);
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleRefreshVerified = async () => {
-    setFormError(null);
-    setAuthInfo(null);
-    setAuthBusy(true);
-    try {
-      const verified = await onRefreshVerification();
-      if (!verified) {
-        setAuthInfo('Not verified yet. Click the link in your email inbox, then refresh.');
-      }
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -274,7 +192,7 @@ export function SubmissionModal({
     setSubmitting(true);
     try {
       const targetAlbum = albums.find((a) => a.id === targetAlbumId);
-      await onSubmitCloud({
+      await onSubmit({
         kind,
         submitterName: submitterName.trim(),
         contact: contact.trim(),
@@ -340,170 +258,7 @@ export function SubmissionModal({
         </div>
 
         <div className="p-4 sm:p-6 overflow-y-auto space-y-5">
-          {!isSignedIn ? (
-            <form onSubmit={handleAuthSubmit} className="py-2 space-y-4 max-w-md mx-auto" noValidate>
-              <div className="text-center space-y-1.5">
-                <div className="w-12 h-12 rounded-full bg-[#FAF6EE] text-[#1B2A49] flex items-center justify-center mx-auto">
-                  <ShieldCheck className="w-6 h-6 text-[#0F766E]" />
-                </div>
-                <h3 className="font-display text-2xl font-semibold text-[#1B2A49]">
-                  {authMode === 'signin' ? 'Sign In to Submit' : 'Create Contributor Account'}
-                </h3>
-                <p className="text-xs sm:text-sm text-[#1B2A49]/70">
-                  For child-first safety, sign in with your ID or email and password before sending photos for review.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/10">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode('signin');
-                    setFormError(null);
-                    setAuthInfo(null);
-                  }}
-                  className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors ${
-                    authMode === 'signin'
-                      ? 'bg-[#1B2A49] text-white'
-                      : 'text-[#1B2A49]/75 hover:text-[#1B2A49]'
-                  }`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode('signup');
-                    setFormError(null);
-                    setAuthInfo(null);
-                  }}
-                  className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors ${
-                    authMode === 'signup'
-                      ? 'bg-[#1B2A49] text-white'
-                      : 'text-[#1B2A49]/75 hover:text-[#1B2A49]'
-                  }`}
-                >
-                  Create Account
-                </button>
-              </div>
-
-              {formError && (
-                <p
-                  role="alert"
-                  className="px-3.5 py-2.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-medium text-[#991B1B]"
-                >
-                  {formError}
-                </p>
-              )}
-
-              {authInfo && (
-                <p
-                  role="status"
-                  className="px-3.5 py-2.5 rounded-xl bg-[#F0FDFA] border border-[#99F6E4] text-xs font-medium text-[#0F766E]"
-                >
-                  {authInfo}
-                </p>
-              )}
-
-              <div className="space-y-3">
-                <div>
-                  <label htmlFor="sub-auth-id" className="block text-xs font-medium text-[#1B2A49] mb-1">
-                    {authMode === 'signin' ? 'ID or Email Address' : 'Email Address'}
-                  </label>
-                  <input
-                    id="sub-auth-id"
-                    type={authMode === 'signin' ? 'text' : 'email'}
-                    autoComplete="username"
-                    value={authId}
-                    onChange={(e) => setAuthId(e.target.value)}
-                    placeholder={authMode === 'signin' ? 'Enter ID or email' : 'parent@example.com'}
-                    className="w-full h-11 px-3.5 text-base sm:text-sm rounded-xl border border-[#1B2A49]/20 bg-[#FDFBF7]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="sub-auth-password" className="block text-xs font-medium text-[#1B2A49] mb-1">
-                    Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="sub-auth-password"
-                      type={showAuthPassword ? 'text' : 'password'}
-                      autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'}
-                      value={authPassword}
-                      onChange={(e) => setAuthPassword(e.target.value)}
-                      placeholder={authMode === 'signin' ? 'Enter password' : 'At least 6 characters'}
-                      className="w-full h-11 pl-3.5 pr-11 text-base sm:text-sm rounded-xl border border-[#1B2A49]/20 bg-[#FDFBF7]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowAuthPassword((prev) => !prev)}
-                      aria-label={showAuthPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-[#1B2A49]/60 hover:text-[#1B2A49]"
-                    >
-                      {showAuthPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={authBusy}
-                className="w-full h-12 rounded-xl bg-[#1B2A49] text-white text-sm font-semibold hover:bg-[#273B63] disabled:opacity-60"
-              >
-                {authBusy
-                  ? 'Please wait...'
-                  : authMode === 'signin'
-                    ? 'Sign In'
-                    : 'Create Account'}
-              </button>
-            </form>
-          ) : !isEmailVerified ? (
-            <div className="py-6 text-center space-y-4 max-w-md mx-auto">
-              <div className="w-12 h-12 rounded-full bg-[#FAF6EE] flex items-center justify-center mx-auto">
-                <MailCheck className="w-6 h-6 text-[#0F766E]" />
-              </div>
-              <div className="space-y-1.5">
-                <h3 className="font-display text-2xl font-semibold text-[#1B2A49]">
-                  Verify Your Email
-                </h3>
-                <p className="text-xs sm:text-sm text-[#1B2A49]/70">
-                  Signed in as <strong className="text-[#1B2A49]">{userEmail}</strong>. Please verify your email address before submitting photos.
-                </p>
-              </div>
-              {formError && <p role="alert" className="text-xs font-medium text-[#991B1B]">{formError}</p>}
-              {authInfo && <p role="status" className="text-xs font-medium text-[#0F766E]">{authInfo}</p>}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={handleResend}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#115E59] disabled:opacity-60"
-                >
-                  <MailCheck className="w-4 h-4" />
-                  <span>Send Verification Email</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={handleRefreshVerified}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-xl border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] hover:bg-[#FDFBF7] disabled:opacity-60"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>I&apos;ve Verified</span>
-                </button>
-              </div>
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={onSignOut}
-                className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#1B2A49]/65 hover:text-[#1B2A49]"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Sign Out</span>
-              </button>
-            </div>
-          ) : submittedSuccess ? (
+          {submittedSuccess ? (
             <div className="py-6 sm:py-8 text-center space-y-4">
               <div className="w-12 h-12 rounded-full bg-[#CCFBF1] text-[#0F766E] flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-6 h-6" />
@@ -513,7 +268,7 @@ export function SubmissionModal({
                   Sent for Host Approval
                 </h3>
                 <p className="text-sm text-[#1B2A49]/70 max-w-md mx-auto">
-                  Your submission is safely stored in the cloud approval queue. Once the school host verifies parental consent, it will appear live in the gallery for everyone.
+                  Your submission is stored in the approval queue on this device. Once the school host approves it, it will appear live in the gallery.
                 </p>
               </div>
               <div className="flex items-center justify-center gap-3 pt-2">

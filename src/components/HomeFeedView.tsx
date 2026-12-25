@@ -3,9 +3,11 @@ import {
   Camera,
   FolderPlus,
   ImagePlus,
+  Inbox,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Tag,
   X,
 } from 'lucide-react';
 import {
@@ -48,9 +50,14 @@ interface HomeFeedViewProps {
   viewedHighlightIds: string[];
   userReactionsMap: Record<string, Partial<Record<ReactionKey, boolean>>>;
   isAdminAuthenticated?: boolean;
+  pendingCount?: number;
   onEditSchoolCover?: () => void;
   onEditStory?: (story: Story) => void;
   onEditPhoto?: (story: Story, photo: StoryPhoto) => void;
+  onOpenNewStory?: () => void;
+  onOpenNewAlbum?: () => void;
+  onOpenRequests?: () => void;
+  onOpenAddTheme?: () => void;
   onOpenStoryHighlight: (highlightIndex: number) => void;
   onUpdateFilters: (patch: Partial<FeedFilters>) => void;
   onResetFilters: () => void;
@@ -76,9 +83,14 @@ export function HomeFeedView({
   viewedHighlightIds,
   userReactionsMap,
   isAdminAuthenticated = false,
+  pendingCount = 0,
   onEditSchoolCover,
   onEditStory,
   onEditPhoto,
+  onOpenNewStory,
+  onOpenNewAlbum,
+  onOpenRequests,
+  onOpenAddTheme,
   onOpenStoryHighlight,
   onUpdateFilters,
   onResetFilters,
@@ -377,31 +389,88 @@ export function HomeFeedView({
               <SchoolLogo className="w-9 h-9 shrink-0" />
               <button
                 type="button"
-                onClick={() => onOpenComposer('story')}
+                onClick={() =>
+                  isAdminAuthenticated && onOpenNewStory
+                    ? onOpenNewStory()
+                    : onOpenComposer('story')
+                }
                 className="flex-1 min-w-0 text-left h-10 px-4 rounded-xl border border-[#1B2A49]/12 bg-[#FDFBF7] text-xs text-[#1B2A49]/55 hover:border-[#1B2A49]/25 hover:text-[#1B2A49] transition-colors truncate"
               >
-                Add a story or album photos to send for Admin approval...
+                {isAdminAuthenticated
+                  ? 'Publish a new story directly to the school feed...'
+                  : 'Add a story or album photos to send for host approval...'}
               </button>
             </div>
             <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => onOpenComposer('story')}
+                onClick={() =>
+                  isAdminAuthenticated && onOpenNewStory
+                    ? onOpenNewStory()
+                    : onOpenComposer('story')
+                }
                 className="inline-flex items-center justify-center gap-1.5 h-11 sm:h-10 px-4 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] transition-colors whitespace-nowrap shrink-0"
               >
                 <ImagePlus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                <span>Add Story</span>
+                <span>{isAdminAuthenticated ? 'New Story' : 'Add Story'}</span>
               </button>
               <button
                 type="button"
-                onClick={() => onOpenComposer('album')}
+                onClick={() =>
+                  isAdminAuthenticated && onOpenNewAlbum
+                    ? onOpenNewAlbum()
+                    : onOpenComposer('album')
+                }
                 className="inline-flex items-center justify-center gap-1.5 h-11 sm:h-10 px-4 rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/15 text-[#1B2A49] text-xs font-semibold hover:bg-[#F3EBD9] transition-colors whitespace-nowrap shrink-0"
               >
                 <FolderPlus className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#0F766E]" />
-                <span>Album Photos</span>
+                <span>{isAdminAuthenticated ? 'New Album' : 'Album Photos'}</span>
               </button>
             </div>
           </div>
+
+          {isAdminAuthenticated && (
+            <div
+              role="region"
+              aria-label="Extra host options"
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2.5 border-t border-[#1B2A49]/8"
+            >
+              {onOpenRequests && (
+                <button
+                  type="button"
+                  onClick={onOpenRequests}
+                  className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 tabular-nums transition-colors ${
+                    pendingCount > 0
+                      ? 'bg-[#FEF3C7] border-[#F5A623]/60 text-[#92400E] hover:bg-[#FDE68A]'
+                      : 'bg-[#FAF6EE] border-[#1B2A49]/12 text-[#1B2A49] hover:bg-[#F3EBD9]'
+                  }`}
+                >
+                  <Inbox className="w-3.5 h-3.5" />
+                  <span>Requests ({pendingCount})</span>
+                </button>
+              )}
+              {onOpenAddTheme && (
+                <button
+                  type="button"
+                  onClick={onOpenAddTheme}
+                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/12 text-xs font-medium text-[#1B2A49] hover:bg-[#F3EBD9] whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Tag className="w-3.5 h-3.5 text-[#0F766E]" />
+                  <span>Themes</span>
+                </button>
+              )}
+              {onEditSchoolCover && (
+                <button
+                  type="button"
+                  onClick={onEditSchoolCover}
+                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/12 text-xs font-medium text-[#1B2A49] hover:bg-[#F3EBD9] whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Camera className="w-3.5 h-3.5 text-[#0F766E]" />
+                  <span>Cover Photo</span>
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
             {quickTabs.map((tab) => (

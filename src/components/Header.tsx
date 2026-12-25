@@ -1,10 +1,15 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CalendarRange,
+  Camera,
+  FolderPlus,
   HeartHandshake,
   Home,
+  ImagePlus,
   Images,
-  ShieldCheck,
+  Inbox,
+  LogOut,
+  Tag,
 } from 'lucide-react';
 import { SCHOOL_INFO } from '../data/schoolData';
 import type { NavSection } from '../types/gallery';
@@ -16,6 +21,12 @@ interface HeaderProps {
   onOpenAdmin: () => void;
   isAdminAuthenticated: boolean;
   pendingCount: number;
+  hostId?: string | null;
+  onOpenNewStory?: () => void;
+  onOpenNewAlbum?: () => void;
+  onOpenAddTheme?: () => void;
+  onOpenSchoolCover?: () => void;
+  onLogout?: () => void;
 }
 
 const NAV_ITEMS: {
@@ -36,7 +47,46 @@ export function Header({
   onOpenAdmin,
   isAdminAuthenticated,
   pendingCount,
+  hostId,
+  onOpenNewStory,
+  onOpenNewAlbum,
+  onOpenAddTheme,
+  onOpenSchoolCover,
+  onLogout,
 }: HeaderProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (!isAdminAuthenticated) setMenuOpen(false);
+  }, [isAdminAuthenticated]);
+
+  const handleHostButtonClick = () => {
+    if (!isAdminAuthenticated) {
+      onOpenAdmin();
+      return;
+    }
+    setMenuOpen((prev) => !prev);
+  };
+
   return (
     <>
       <header className="sticky top-0 z-30 bg-[#FDFBF7]/95 backdrop-blur-md border-b border-[#1B2A49]/10 pt-safe">
@@ -77,40 +127,156 @@ export function Header({
             })}
           </nav>
 
-          {/* Zone 3: Single Administration Action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Subtle Dot (Visitors) / Host Options Menu (Host) */}
+          <div className="relative flex items-center shrink-0" ref={menuRef}>
             <button
               type="button"
-              onClick={onOpenAdmin}
-              aria-label="Administration Access"
-              title="Administration Access"
+              onClick={handleHostButtonClick}
+              aria-label={isAdminAuthenticated ? 'Host options' : 'Administration Access'}
+              aria-expanded={isAdminAuthenticated ? menuOpen : undefined}
+              aria-haspopup={isAdminAuthenticated ? 'menu' : undefined}
+              title={isAdminAuthenticated ? 'Host options' : 'Administration Access'}
               className={`min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 md:h-9 px-2.5 rounded-full flex items-center justify-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49]/30 ${
                 isAdminAuthenticated
-                  ? 'bg-[#1B2A49] text-white'
+                  ? 'border border-[#1B2A49]/15 bg-[#FAF6EE] text-[#1B2A49] hover:bg-[#F3EBD9]'
                   : 'text-[#1B2A49]/55 hover:text-[#1B2A49] hover:bg-[#1B2A49]/5'
               }`}
             >
-              {isAdminAuthenticated ? (
-                <>
-                  <ShieldCheck className="w-4 h-4 md:w-3.5 md:h-3.5 text-[#F5A623]" />
-                  <span className="hidden sm:inline">
-                    Admin{pendingCount > 0 ? ` (${pendingCount})` : ''}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span
-                    className="w-2 h-2 rounded-full bg-current"
-                    aria-hidden="true"
-                  />
-                  {pendingCount > 0 && (
-                    <span className="tabular-nums text-[11px] font-semibold text-[#D97706]">
-                      {pendingCount}
-                    </span>
-                  )}
-                </>
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isAdminAuthenticated ? 'bg-[#0F766E]' : 'bg-current'
+                }`}
+                aria-hidden="true"
+              />
+              {isAdminAuthenticated && (
+                <span className="font-semibold">
+                  Host{pendingCount > 0 ? ` (${pendingCount})` : ''}
+                </span>
+              )}
+              {!isAdminAuthenticated && pendingCount > 0 && (
+                <span className="tabular-nums text-[11px] font-semibold text-[#D97706]">
+                  {pendingCount}
+                </span>
               )}
             </button>
+
+            {isAdminAuthenticated && menuOpen && (
+              <div
+                role="menu"
+                aria-label="Host options menu"
+                className="absolute right-0 top-full mt-2 w-60 rounded-2xl bg-white border border-[#1B2A49]/12 shadow-xl py-2 z-40"
+              >
+                <div className="px-3.5 py-2 border-b border-[#1B2A49]/8">
+                  <p className="text-[11px] font-medium text-[#1B2A49]/55">Signed in as host</p>
+                  <p className="text-xs font-semibold text-[#1B2A49] truncate">
+                    {hostId || 'Host'}
+                  </p>
+                </div>
+
+                <div className="py-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenAdmin();
+                    }}
+                    className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-[#1B2A49] hover:bg-[#FAF6EE] flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Inbox className="w-4 h-4 text-[#D97706]" />
+                      <span>Visitor Requests</span>
+                    </span>
+                    <span
+                      className={`tabular-nums px-2 py-0.5 rounded-full text-[11px] ${
+                        pendingCount > 0
+                          ? 'bg-[#FEF3C7] text-[#92400E]'
+                          : 'bg-[#FAF6EE] text-[#1B2A49]/60'
+                      }`}
+                    >
+                      {pendingCount}
+                    </span>
+                  </button>
+
+                  {onOpenNewStory && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenNewStory();
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[#1B2A49] hover:bg-[#FAF6EE] flex items-center gap-2.5"
+                    >
+                      <ImagePlus className="w-4 h-4 text-[#0F766E]" />
+                      <span>New Story</span>
+                    </button>
+                  )}
+
+                  {onOpenNewAlbum && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenNewAlbum();
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[#1B2A49] hover:bg-[#FAF6EE] flex items-center gap-2.5"
+                    >
+                      <FolderPlus className="w-4 h-4 text-[#0F766E]" />
+                      <span>New Album</span>
+                    </button>
+                  )}
+
+                  {onOpenAddTheme && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenAddTheme();
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[#1B2A49] hover:bg-[#FAF6EE] flex items-center gap-2.5"
+                    >
+                      <Tag className="w-4 h-4 text-[#1B2A49]/70" />
+                      <span>Manage Themes</span>
+                    </button>
+                  )}
+
+                  {onOpenSchoolCover && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenSchoolCover();
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[#1B2A49] hover:bg-[#FAF6EE] flex items-center gap-2.5"
+                    >
+                      <Camera className="w-4 h-4 text-[#1B2A49]/70" />
+                      <span>Change Cover Photo</span>
+                    </button>
+                  )}
+                </div>
+
+                {onLogout && (
+                  <div className="pt-1 border-t border-[#1B2A49]/8">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onLogout();
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[#991B1B] hover:bg-[#FEF2F2] flex items-center gap-2.5"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </header>

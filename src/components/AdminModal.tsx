@@ -1,47 +1,38 @@
 import React, { useState } from 'react';
 import {
   Check,
-  CloudUpload,
   Eye,
   EyeOff,
   FolderPlus,
   ImagePlus,
   LogOut,
-  MailCheck,
   Pencil,
-  RefreshCw,
   ShieldCheck,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react';
-import { HOST_EMAIL } from '../firebase';
-import { HOST_ID_ALIAS } from '../utils/authHelpers';
 import type { Album, PendingSubmission, Story } from '../types/gallery';
 import { SafeImage, SchoolLogo } from './SchoolLogo';
 
 interface AdminModalProps {
   isOpen: boolean;
-  isSignedIn: boolean;
-  isEmailVerified: boolean;
-  userEmail: string | null;
-  isHostAdmin: boolean;
-  isCloudSeeded: boolean;
+  isHostConfigured: boolean;
+  isHostSignedIn: boolean;
+  hostId: string | null;
   submissions: PendingSubmission[];
   stories: Story[];
   albums: Album[];
   onClose: () => void;
-  onPasswordSignIn: (
+  onSetupHost: (
     id: string,
     password: string
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
-  onSendPasswordReset: (
-    id: string
-  ) => Promise<{ ok: true; email: string } | { ok: false; error: string }>;
-  onResendVerification: () => Promise<{ ok: true } | { ok: false; error: string }>;
-  onRefreshVerification: () => Promise<boolean>;
-  onSignOut: () => Promise<void>;
-  onSeedCloud: () => Promise<void>;
+  onSignIn: (
+    id: string,
+    password: string
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onSignOut: () => void;
   onApproveSubmission: (sub: PendingSubmission) => Promise<void>;
   onRejectSubmission: (id: string) => Promise<void>;
   onEditStory: (story: Story) => void;
@@ -54,21 +45,16 @@ interface AdminModalProps {
 
 export function AdminModal({
   isOpen,
-  isSignedIn,
-  isEmailVerified,
-  userEmail,
-  isHostAdmin,
-  isCloudSeeded,
+  isHostConfigured,
+  isHostSignedIn,
+  hostId,
   submissions,
   stories,
   albums,
   onClose,
-  onPasswordSignIn,
-  onSendPasswordReset,
-  onResendVerification,
-  onRefreshVerification,
+  onSetupHost,
+  onSignIn,
   onSignOut,
-  onSeedCloud,
   onApproveSubmission,
   onRejectSubmission,
   onEditStory,
@@ -80,24 +66,52 @@ export function AdminModal({
 }: AdminModalProps) {
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [authInfo, setAuthInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [seeding, setSeeding] = useState(false);
   const [activeAdminTab, setActiveAdminTab] = useState<'queue' | 'stories' | 'albums'>('queue');
 
   if (!isOpen) return null;
 
   const pendingItems = submissions.filter((s) => s.status === 'pending');
 
-  const handleSignIn = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
-    setAuthInfo(null);
+
+    if (!isHostConfigured) {
+      if (password !== confirmPassword) {
+        setAuthError('Passwords do not match.');
+        return;
+      }
+      setBusy(true);
+      try {
+        const result = await onSetupHost(loginId, password);
+        if (!result.ok) {
+          setAuthError(result.error);
+        } else {
+          setPassword('');
+          setConfirmPassword('');
+        }
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (!loginId.trim()) {
+      setAuthError('Please enter your Host ID.');
+      return;
+    }
+    if (!password) {
+      setAuthError('Please enter your password.');
+      return;
+    }
+
     setBusy(true);
     try {
-      const result = await onPasswordSignIn(loginId, password);
+      const result = await onSignIn(loginId, password);
       if (!result.ok) {
         setAuthError(result.error);
       } else {
@@ -108,72 +122,9 @@ export function AdminModal({
     }
   };
 
-  const handlePasswordReset = async () => {
-    setAuthError(null);
-    setAuthInfo(null);
-    setBusy(true);
-    try {
-      const result = await onSendPasswordReset(loginId);
-      if (!result.ok) {
-        setAuthError(result.error);
-      } else {
-        setAuthInfo(`Password reset link sent to ${result.email}. Check your inbox.`);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleResend = async () => {
-    setAuthError(null);
-    setAuthInfo(null);
-    setBusy(true);
-    try {
-      const result = await onResendVerification();
-      if (!result.ok) {
-        setAuthError(result.error);
-      } else {
-        setAuthInfo(`Verification email sent to ${userEmail || HOST_EMAIL}.`);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRefreshVerified = async () => {
-    setAuthError(null);
-    setAuthInfo(null);
-    setBusy(true);
-    try {
-      const verified = await onRefreshVerification();
-      if (!verified) {
-        setAuthInfo('Still awaiting verification. Click the link in your email, then try again.');
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    setBusy(true);
-    try {
-      await onSignOut();
-      onClose();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSeed = async () => {
-    setSeeding(true);
-    setAuthError(null);
-    try {
-      await onSeedCloud();
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Failed to publish starter gallery.');
-    } finally {
-      setSeeding(false);
-    }
+  const handleLogout = () => {
+    onSignOut();
+    onClose();
   };
 
   return (
@@ -185,7 +136,7 @@ export function AdminModal({
     >
       <div
         className={`bg-white rounded-t-3xl sm:rounded-2xl border border-[#1B2A49]/15 shadow-2xl w-full ${
-          isHostAdmin ? 'max-w-3xl' : 'max-w-md'
+          isHostSignedIn ? 'max-w-3xl' : 'max-w-md'
         } max-h-[92dvh] sm:max-h-[90vh] flex flex-col overflow-hidden pb-safe`}
       >
         <div className="px-4 sm:px-6 pt-3 sm:pt-5 pb-3 border-b border-[#1B2A49]/10">
@@ -216,24 +167,17 @@ export function AdminModal({
             </p>
           )}
 
-          {authInfo && (
-            <p
-              role="status"
-              className="px-3.5 py-2.5 rounded-xl bg-[#F0FDFA] border border-[#99F6E4] text-xs font-medium text-[#0F766E]"
-            >
-              {authInfo}
-            </p>
-          )}
-
-          {!isSignedIn ? (
-            <form onSubmit={handleSignIn} className="space-y-4 py-1" noValidate>
+          {!isHostSignedIn ? (
+            <form onSubmit={handleSubmit} className="space-y-4 py-1" noValidate>
               <div className="text-center space-y-1.5">
                 <SchoolLogo className="w-12 h-12 mx-auto" />
                 <h2 className="font-display text-3xl font-semibold text-[#1B2A49]">
-                  Host Sign In
+                  {isHostConfigured ? 'Host Sign In' : 'Set Host Login'}
                 </h2>
                 <p className="text-xs sm:text-sm text-[#1B2A49]/65 max-w-xs mx-auto leading-relaxed">
-                  Enter ID <strong className="text-[#1B2A49]">{HOST_ID_ALIAS}</strong> or your host email and password to manage the gallery.
+                  {isHostConfigured
+                    ? 'Enter your Host ID and password to manage stories, albums, themes, and photos.'
+                    : 'Choose a Host ID and password for this device. No email or verification needed.'}
                 </p>
               </div>
 
@@ -243,7 +187,7 @@ export function AdminModal({
                     htmlFor="host-login-id"
                     className="block text-xs font-medium text-[#1B2A49] mb-1"
                   >
-                    Host ID or Email
+                    Host ID
                   </label>
                   <input
                     id="host-login-id"
@@ -251,36 +195,26 @@ export function AdminModal({
                     autoComplete="username"
                     value={loginId}
                     onChange={(e) => setLoginId(e.target.value)}
-                    placeholder={`${HOST_ID_ALIAS} or ${HOST_EMAIL}`}
+                    placeholder="Enter Host ID"
                     className="w-full h-11 px-3.5 text-base sm:text-sm rounded-xl border border-[#1B2A49]/20 bg-[#FDFBF7] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
                   />
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label
-                      htmlFor="host-login-password"
-                      className="block text-xs font-medium text-[#1B2A49]"
-                    >
-                      Password
-                    </label>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={handlePasswordReset}
-                      className="text-[11px] font-semibold text-[#0F766E] hover:underline disabled:opacity-50"
-                    >
-                      Forgot password?
-                    </button>
-                  </div>
+                  <label
+                    htmlFor="host-login-password"
+                    className="block text-xs font-medium text-[#1B2A49] mb-1"
+                  >
+                    Password
+                  </label>
                   <div className="relative">
                     <input
                       id="host-login-password"
                       type={showPassword ? 'text' : 'password'}
-                      autoComplete="current-password"
+                      autoComplete={isHostConfigured ? 'current-password' : 'new-password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter your password"
+                      placeholder={isHostConfigured ? 'Enter password' : 'At least 6 characters'}
                       className="w-full h-11 pl-3.5 pr-11 text-base sm:text-sm rounded-xl border border-[#1B2A49]/20 bg-[#FDFBF7] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
                     />
                     <button
@@ -297,6 +231,26 @@ export function AdminModal({
                     </button>
                   </div>
                 </div>
+
+                {!isHostConfigured && (
+                  <div>
+                    <label
+                      htmlFor="host-confirm-password"
+                      className="block text-xs font-medium text-[#1B2A49] mb-1"
+                    >
+                      Confirm Password
+                    </label>
+                    <input
+                      id="host-confirm-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter password"
+                      className="w-full h-11 px-3.5 text-base sm:text-sm rounded-xl border border-[#1B2A49]/20 bg-[#FDFBF7] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
+                    />
+                  </div>
+                )}
               </div>
 
               <button
@@ -305,83 +259,25 @@ export function AdminModal({
                 className="w-full h-12 rounded-xl bg-[#1B2A49] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#273B63] transition-colors disabled:opacity-60"
               >
                 <ShieldCheck className="w-4 h-4 text-[#F5A623]" />
-                <span>{busy ? 'Signing in...' : 'Sign In'}</span>
+                <span>
+                  {busy
+                    ? 'Please wait...'
+                    : isHostConfigured
+                      ? 'Sign In'
+                      : 'Save & Enter Host Mode'}
+                </span>
               </button>
             </form>
-          ) : !isEmailVerified ? (
-            <div className="space-y-4 text-center py-3">
-              <div className="w-12 h-12 rounded-full bg-[#FAF6EE] flex items-center justify-center mx-auto">
-                <MailCheck className="w-6 h-6 text-[#0F766E]" />
-              </div>
-              <div className="space-y-1.5">
-                <h2 className="font-display text-2xl font-semibold text-[#1B2A49]">
-                  Verify Your Email
-                </h2>
-                <p className="text-xs sm:text-sm text-[#1B2A49]/70 leading-relaxed">
-                  Signed in as <strong className="text-[#1B2A49]">{userEmail}</strong>. For database security, verify this email address from your inbox to unlock editing.
-                </p>
-              </div>
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleResend}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#115E59] disabled:opacity-60"
-                >
-                  <MailCheck className="w-4 h-4" />
-                  <span>Send Verification Email</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleRefreshVerified}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-xl border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] hover:bg-[#FDFBF7] disabled:opacity-60"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>I&apos;ve Verified</span>
-                </button>
-              </div>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleLogout}
-                className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#1B2A49]/65 hover:text-[#1B2A49]"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Sign Out</span>
-              </button>
-            </div>
-          ) : !isHostAdmin ? (
-            <div className="space-y-4 text-center py-3">
-              <SchoolLogo className="w-12 h-12 mx-auto" />
-              <div className="space-y-1.5">
-                <h2 className="font-display text-2xl font-semibold text-[#1B2A49]">
-                  Signed in as Visitor
-                </h2>
-                <p className="text-xs sm:text-sm text-[#1B2A49]/70 leading-relaxed">
-                  You are signed in as <strong className="text-[#1B2A49]">{userEmail}</strong>. You can react to stories and submit photos for review. Editing the gallery is restricted to the school host ({HOST_EMAIL}).
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleLogout}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-xl border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] hover:bg-[#FDFBF7]"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Sign Out</span>
-              </button>
-            </div>
           ) : (
             <div className="space-y-5">
               {/* Signed In Header */}
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#1B2A49]/10">
                 <div>
                   <h2 className="font-display text-2xl font-semibold text-[#1B2A49]">
-                    Host Publishing Console
+                    Visitor Requests &amp; Library
                   </h2>
                   <p className="text-xs text-[#1B2A49]/60">
-                    Synced to cloud as <strong className="text-[#1B2A49]">{userEmail}</strong>
+                    Review visitor submissions or manage items · Host: <strong className="text-[#1B2A49]">{hostId || 'Host'}</strong>
                   </p>
                 </div>
                 <button
@@ -394,28 +290,6 @@ export function AdminModal({
                 </button>
               </div>
 
-              {!isCloudSeeded && (
-                <div className="rounded-xl bg-[#FAF6EE] border border-[#F5A623]/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <p className="text-xs font-semibold text-[#1B2A49]">
-                      Cloud gallery is ready for first-time setup
-                    </p>
-                    <p className="text-xs text-[#1B2A49]/70">
-                      Publish the starter stories, albums, and themes into Firestore so every edit saves permanently across all phones and computers.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={seeding}
-                    onClick={handleSeed}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[#F5A623] text-[#1B2A49] text-xs font-semibold hover:bg-[#E5951A] whitespace-nowrap shrink-0 disabled:opacity-60"
-                  >
-                    <CloudUpload className="w-4 h-4" />
-                    <span>{seeding ? 'Publishing...' : 'Publish Starter Gallery'}</span>
-                  </button>
-                </div>
-              )}
-
               {/* Tabs */}
               <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-[#FAF6EE] border border-[#1B2A49]/10">
                 <button
@@ -427,7 +301,7 @@ export function AdminModal({
                       : 'text-[#1B2A49]/75 hover:text-[#1B2A49]'
                   }`}
                 >
-                  Queue ({pendingItems.length})
+                  Requests ({pendingItems.length})
                 </button>
                 <button
                   type="button"
@@ -460,7 +334,7 @@ export function AdminModal({
                       Approval queue is clear
                     </p>
                     <p className="text-xs text-[#1B2A49]/60">
-                      New community story and album requests appear here for parental consent verification.
+                      New community story and album requests appear here for host review.
                     </p>
                   </div>
                 ) : (
