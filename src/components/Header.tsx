@@ -4,7 +4,6 @@ import {
   HeartHandshake,
   Home,
   Images,
-  Lock,
   ShieldCheck,
 } from 'lucide-react';
 import { SCHOOL_INFO } from '../data/schoolData';
@@ -100,7 +99,10 @@ export function Header({
                 </>
               ) : (
                 <>
-                  <Lock className="w-4 h-4 md:w-3.5 md:h-3.5" />
+                  <span
+                    className="w-2 h-2 rounded-full bg-current"
+                    aria-hidden="true"
+                  />
                   {pendingCount > 0 && (
                     <span className="tabular-nums text-[11px] font-semibold text-[#D97706]">
                       {pendingCount}
