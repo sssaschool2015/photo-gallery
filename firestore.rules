@@ -1,0 +1,331 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedHost() {
+      return isVerifiedUser() && request.auth.token.email == 'saianandam05@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedHost() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isSafeUrl(url) {
+      return url is string
+        && url.size() >= 1
+        && url.size() <= 1000
+        && url.matches('^(/src/assets/|https?://).+$');
+    }
+
+    function isValidTerm(term) {
+      return term is string && term.size() <= 30 && term in ['Term 1', 'Term 2', 'Examinations', 'Annual Day'];
+    }
+
+    function isValidStream(stream) {
+      return stream is string && stream.size() <= 30 && stream in ['Academics', 'Co-Academics', 'Seva & Values'];
+    }
+
+    function isValidWing(wing) {
+      return wing is string && wing.size() <= 40 && wing in [
+        'Whole School Community',
+        'Primary Wing (Grades 1–3)',
+        'Upper Primary (Grades 4–5)',
+        'Middle Wing (Grades 6–8)',
+        'Senior Wing (Grades 9–10)'
+      ];
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidPhotoItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'url', 'title', 'caption', 'alt'])
+        && item.keys().hasOnly(['id', 'url', 'title', 'caption', 'alt'])
+        && isValidId(item.id)
+        && isSafeUrl(item.url)
+        && item.title is string && item.title.size() <= 100
+        && item.caption is string && item.caption.size() <= 260
+        && item.alt is string && item.alt.size() <= 160;
+    }
+
+    function isValidReactionMap(r) {
+      return r is map
+        && r.keys().hasAll(['cherish', 'inspired', 'gratitude', 'applause'])
+        && r.keys().hasOnly(['cherish', 'inspired', 'gratitude', 'applause'])
+        && r.cherish is int && r.cherish >= 0 && r.cherish <= 1000000
+        && r.inspired is int && r.inspired >= 0 && r.inspired <= 1000000
+        && r.gratitude is int && r.gratitude >= 0 && r.gratitude <= 1000000
+        && r.applause is int && r.applause >= 0 && r.applause <= 1000000;
+    }
+
+    function isValidReactionDelta(nextR, prevR) {
+      return (nextR.cherish - prevR.cherish) >= -1 && (nextR.cherish - prevR.cherish) <= 1
+        && (nextR.inspired - prevR.inspired) >= -1 && (nextR.inspired - prevR.inspired) <= 1
+        && (nextR.gratitude - prevR.gratitude) >= -1 && (nextR.gratitude - prevR.gratitude) <= 1
+        && (nextR.applause - prevR.applause) >= -1 && (nextR.applause - prevR.applause) <= 1;
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidSettings(data) {
+      return data.keys().hasAll(['schoolCoverUrl', 'themes', 'seeded', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['schoolCoverUrl', 'themes', 'seeded', 'updatedBy', 'updatedAt'])
+        && isSafeUrl(data.schoolCoverUrl)
+        && data.themes is list && data.themes.size() >= 1 && data.themes.size() <= 40
+        && data.themes[0] is string && data.themes[0].size() >= 2 && data.themes[0].size() <= 60
+        && data.seeded is bool
+        && isValidId(data.updatedBy)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['email', 'role', 'addedAt'])
+        && data.keys().hasOnly(['email', 'role', 'addedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.role is string && data.role in ['host', 'admin']
+        && data.addedAt is timestamp;
+    }
+
+    function isValidStory(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'authorName', 'authorRole', 'authorInitials',
+          'dateLabel', 'isoDate', 'month', 'academicYear', 'term', 'stream',
+          'wing', 'title', 'caption', 'evidenceQuote', 'values', 'photos',
+          'reactions', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'authorName', 'authorRole', 'authorInitials',
+          'dateLabel', 'isoDate', 'month', 'academicYear', 'term', 'stream',
+          'wing', 'title', 'caption', 'evidenceQuote', 'values', 'photos',
+          'reactions', 'albumId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorRole is string && data.authorRole.size() >= 1 && data.authorRole.size() <= 80
+        && data.authorInitials is string && data.authorInitials.size() >= 1 && data.authorInitials.size() <= 4
+        && data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 40
+        && isValidIsoDate(data.isoDate)
+        && data.month is string && data.month.size() >= 1 && data.month.size() <= 20
+        && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 16
+        && isValidTerm(data.term)
+        && isValidStream(data.stream)
+        && isValidWing(data.wing)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.caption is string && data.caption.size() <= 400
+        && data.evidenceQuote is string && data.evidenceQuote.size() <= 400
+        && data.values is list && data.values.size() >= 1 && data.values.size() <= 3
+        && data.values[0] is string && data.values[0].size() >= 2 && data.values[0].size() <= 30
+        && data.photos is list && data.photos.size() >= 1 && data.photos.size() <= 12
+        && isValidPhotoItem(data.photos[0])
+        && isValidReactionMap(data.reactions)
+        && (!('albumId' in data) || (data.albumId is string && data.albumId.size() <= 128 && data.albumId.matches('^[a-zA-Z0-9_\\-]*$')))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAlbum(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'title', 'description', 'theme', 'academicYear',
+          'term', 'wing', 'coverUrl', 'photos', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'title', 'description', 'theme', 'academicYear',
+          'term', 'wing', 'coverUrl', 'photos', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 320
+        && data.theme is string && data.theme.size() >= 1 && data.theme.size() <= 60
+        && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 16
+        && isValidTerm(data.term)
+        && isValidWing(data.wing)
+        && isSafeUrl(data.coverUrl)
+        && data.photos is list && data.photos.size() >= 1 && data.photos.size() <= 24
+        && isValidPhotoItem(data.photos[0])
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll([
+          'id', 'authorUid', 'kind', 'submitterName', 'contact', 'title',
+          'caption', 'evidenceQuote', 'isoDate', 'academicYear', 'term',
+          'month', 'stream', 'wing', 'values', 'photos', 'submittedAt',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorUid', 'kind', 'submitterName', 'contact', 'title',
+          'caption', 'evidenceQuote', 'isoDate', 'academicYear', 'term',
+          'month', 'stream', 'wing', 'values', 'targetAlbumId', 'photos',
+          'submittedAt', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.authorUid)
+        && data.kind is string && data.kind in ['story', 'album']
+        && data.submitterName is string && data.submitterName.size() >= 1 && data.submitterName.size() <= 80
+        && data.contact is string && data.contact.size() >= 3 && data.contact.size() <= 140
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.caption is string && data.caption.size() <= 400
+        && data.evidenceQuote is string && data.evidenceQuote.size() <= 400
+        && isValidIsoDate(data.isoDate)
+        && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 16
+        && isValidTerm(data.term)
+        && data.month is string && data.month.size() >= 1 && data.month.size() <= 20
+        && isValidStream(data.stream)
+        && isValidWing(data.wing)
+        && data.values is list && data.values.size() <= 3
+        && (data.values.size() == 0 || (data.values[0] is string && data.values[0].size() <= 30))
+        && (!('targetAlbumId' in data) || (data.targetAlbumId is string && data.targetAlbumId.size() <= 128 && data.targetAlbumId.matches('^[a-zA-Z0-9_\\-]*$')))
+        && data.photos is list && data.photos.size() >= 1 && data.photos.size() <= 10
+        && isValidPhotoItem(data.photos[0])
+        && data.submittedAt is string && data.submittedAt.size() <= 40
+        && data.status is string && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // ---------- Connection Probe ----------
+    match /test/{probeId} {
+      allow get: if isValidId(probeId) && probeId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    // ---------- Global Settings (Public Read, Admin Write) ----------
+    match /meta/{docId} {
+      allow get: if isValidId(docId) && docId == 'settings';
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidId(docId) && docId == 'settings'
+        && isValidSettings(incoming()) && incoming().updatedBy == request.auth.uid
+        && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(docId) && docId == 'settings'
+        && isValidSettings(incoming()) && incoming().updatedBy == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['schoolCoverUrl', 'themes', 'seeded', 'updatedBy', 'updatedAt'])
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // ---------- Authorized Admin Directory ----------
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(uid)
+        && isValidAdminMember(incoming()) && incoming().addedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(uid)
+        && isValidAdminMember(incoming())
+        && incoming().addedAt == existing().addedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role'])
+        && isAdmin();
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // ---------- Stories (Public Read, Host Full CRUD, Verified Reaction Delta) ----------
+    match /stories/{storyId} {
+      allow get: if isValidId(storyId);
+      // Intentionally public school showcase collection with zero PII
+      allow list: if true;
+      allow create: if isVerifiedUser() && isValidId(storyId)
+        && isValidStory(incoming())
+        && incoming().id == storyId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(storyId)
+        && isValidStory(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'authorName', 'authorRole', 'authorInitials', 'dateLabel', 'isoDate',
+            'month', 'academicYear', 'term', 'stream', 'wing', 'title', 'caption',
+            'evidenceQuote', 'values', 'photos', 'reactions', 'albumId', 'updatedAt'
+          ])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
+            && isValidReactionDelta(incoming().reactions, existing().reactions))
+        );
+      allow delete: if isValidId(storyId) && isAdmin();
+    }
+
+    // ---------- Albums (Public Read, Host Full CRUD) ----------
+    match /albums/{albumId} {
+      allow get: if isValidId(albumId);
+      // Intentionally public school showcase collection with zero PII
+      allow list: if true;
+      allow create: if isVerifiedUser() && isValidId(albumId)
+        && isValidAlbum(incoming())
+        && incoming().id == albumId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(albumId)
+        && isValidAlbum(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'theme', 'academicYear', 'term', 'wing',
+          'coverUrl', 'photos', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isValidId(albumId) && isAdmin();
+    }
+
+    // ---------- Community Submissions (PII Isolated: Admin Read/Review, Verified User Create) ----------
+    match /submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(submissionId)
+        && isValidSubmission(incoming())
+        && incoming().id == submissionId
+        && incoming().authorUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(submissionId)
+        && isValidSubmission(incoming())
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && existing().status == 'pending'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && isAdmin();
+      allow delete: if isValidId(submissionId) && isAdmin();
+    }
+  }
+}

@@ -1,0 +1,595 @@
+import {
+  type User,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import {
+  DEFAULT_THEMES,
+  INITIAL_ALBUMS,
+  INITIAL_STORIES,
+  SCHOOL_INFO,
+} from '../data/schoolData';
+import {
+  HOST_EMAIL,
+  OperationType,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  storage,
+  testConnection,
+} from '../firebase';
+import type {
+  Album,
+  AlbumPhotoItem,
+  PendingSubmission,
+  ReactionKey,
+  Story,
+  StoryPhoto,
+} from '../types/gallery';
+import {
+  buildAlbumDocument,
+  buildStoryDocument,
+  buildSubmissionDocument,
+  clampReactionMap,
+  isSafeCloudUrl,
+  sanitizeCloudPhotos,
+  sanitizeFirestoreId,
+  sanitizeThemesList,
+  BP_LIMITS,
+} from '../utils/firestorePayloads';
+import { convertSubmissionToStory } from '../utils/galleryLogic';
+
+export interface CloudSettings {
+  schoolCoverUrl: string;
+  themes: string[];
+  seeded: boolean;
+}
+
+export interface CreateSubmissionDraft {
+  kind: 'story' | 'album';
+  submitterName: string;
+  contact: string;
+  title: string;
+  caption: string;
+  evidenceQuote: string;
+  isoDate: string;
+  academicYear: string;
+  term: Story['term'];
+  month: string;
+  stream: Story['stream'];
+  wing: Story['wing'];
+  values: Story['values'];
+  targetAlbumId?: string;
+  photos: StoryPhoto[];
+}
+
+export function subscribeAuth(callback: (user: User | null) => void): () => void {
+  testConnection();
+  return onAuthStateChanged(auth, callback);
+}
+
+export async function signInWithGoogle(): Promise<
+  { ok: true; user: User } | { ok: false; error: string }
+> {
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return { ok: true, user: result.user };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return { ok: false, error: 'Sign-in was cancelled.' };
+    }
+    if (code === 'auth/popup-blocked') {
+      return {
+        ok: false,
+        error: 'Popup was blocked by the browser. Please allow popups and try again.',
+      };
+    }
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to sign in with Google right now.',
+    };
+  }
+}
+
+export async function signOutAccount(): Promise<void> {
+  await signOut(auth);
+}
+
+export async function checkIsHostAdmin(user: User | null): Promise<boolean> {
+  if (!user || !user.emailVerified) return false;
+  if (user.email && user.email.toLowerCase() === HOST_EMAIL.toLowerCase()) {
+    return true;
+  }
+  const path = `admins/${user.uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+/* ---------- Storage Image Upload (Compressed JPEG) ---------- */
+
+async function compressFileToJpegBlob(file: File, maxWidth = 1280, quality = 0.82): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => resolve(file);
+      img.onload = () => {
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => {
+            if (blob) resolve(blob);
+            else resolve(file);
+          },
+          'image/jpeg',
+          quality
+        );
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function uploadGalleryImage(
+  file: File,
+  folder: 'stories' | 'albums' | 'covers' | 'submissions'
+): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  if (!auth.currentUser) {
+    return { ok: false, error: 'Please sign in with Google before uploading images.' };
+  }
+  try {
+    const blob = await compressFileToJpegBlob(file);
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const storageRef = ref(storage, `gallery/${folder}/${auth.currentUser.uid}/${id}.jpg`);
+    await uploadBytes(storageRef, blob, { contentType: 'image/jpeg' });
+    const url = await getDownloadURL(storageRef);
+    return { ok: true, url };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code.includes('storage/unauthorized') || code.includes('storage/bucket-not-found')) {
+      return {
+        ok: false,
+        error:
+          'Cloud Storage is not enabled on this Firebase project yet. Enable Storage in Firebase Console or paste a direct https:// image URL instead.',
+      };
+    }
+    return {
+      ok: false,
+      error:
+        'Image upload failed. You can paste a direct https:// image URL or pick from the campus library.',
+    };
+  }
+}
+
+/* ---------- Public Real-Time Subscriptions (Zero PII, Bounded) ---------- */
+
+export function subscribePublicSettings(
+  onUpdate: (settings: CloudSettings | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'meta/settings';
+  return onSnapshot(
+    doc(db, 'meta', 'settings'),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      const data = snap.data();
+      onUpdate({
+        schoolCoverUrl:
+          typeof data.schoolCoverUrl === 'string' && isSafeCloudUrl(data.schoolCoverUrl)
+            ? data.schoolCoverUrl
+            : SCHOOL_INFO.campusImage,
+        themes:
+          Array.isArray(data.themes) && data.themes.length > 0
+            ? sanitizeThemesList(data.themes as string[])
+            : [...DEFAULT_THEMES],
+        seeded: Boolean(data.seeded),
+      });
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (e) {
+        onError?.(e as Error);
+      }
+    }
+  );
+}
+
+export function subscribePublicStories(
+  onUpdate: (stories: Story[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'stories';
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: Story[] = snapshot.docs.map((d) => {
+        const data = d.data() as Story;
+        return {
+          ...data,
+          id: d.id,
+          academicYear: data.academicYear || '2025–26',
+          photos: Array.isArray(data.photos) ? data.photos : [],
+          values: Array.isArray(data.values) ? data.values : [],
+          reactions: clampReactionMap(data.reactions),
+        };
+      });
+      list.sort((a, b) => (b.isoDate || '').localeCompare(a.isoDate || ''));
+      onUpdate(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        onError?.(e as Error);
+      }
+    }
+  );
+}
+
+export function subscribePublicAlbums(
+  onUpdate: (albums: Album[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'albums';
+  const q = query(collection(db, path), limit(50));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: Album[] = snapshot.docs.map((d) => {
+        const data = d.data() as Album;
+        return {
+          ...data,
+          id: d.id,
+          theme: data.theme || DEFAULT_THEMES[0],
+          academicYear: data.academicYear || '2025–26',
+          coverUrl: isSafeCloudUrl(data.coverUrl) ? data.coverUrl : SCHOOL_INFO.campusImage,
+          photos: Array.isArray(data.photos) ? data.photos : [],
+        };
+      });
+      onUpdate(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        onError?.(e as Error);
+      }
+    }
+  );
+}
+
+/* ---------- Admin-Only Submissions Listener ---------- */
+
+export function subscribeAdminSubmissions(
+  onUpdate: (submissions: PendingSubmission[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'submissions';
+  const q = query(collection(db, path), limit(50));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: PendingSubmission[] = snapshot.docs.map((d) => {
+        const data = d.data() as PendingSubmission;
+        return { ...data, id: d.id };
+      });
+      list.sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
+      onUpdate(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        onError?.(e as Error);
+      }
+    }
+  );
+}
+
+/* ---------- Host One-Click Starter Seed ---------- */
+
+export async function seedStarterGalleryToCloud(uid: string): Promise<void> {
+  const path = 'meta/settings';
+  try {
+    const batch = writeBatch(db);
+    for (const story of INITIAL_STORIES) {
+      const id = sanitizeFirestoreId(story.id, 'story');
+      const payload = buildStoryDocument(story, uid, {
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'stories', id), payload);
+    }
+    for (const album of INITIAL_ALBUMS) {
+      const id = sanitizeFirestoreId(album.id, 'album');
+      const payload = buildAlbumDocument(album, uid, {
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'albums', id), payload);
+    }
+    batch.set(doc(db, 'meta', 'settings'), {
+      schoolCoverUrl: SCHOOL_INFO.campusImage,
+      themes: sanitizeThemesList(DEFAULT_THEMES),
+      seeded: true,
+      updatedBy: sanitizeFirestoreId(uid, 'host'),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/* ---------- Settings Mutations (Host/Admin) ---------- */
+
+export async function saveSettingsToCloud(
+  settings: CloudSettings,
+  uid: string
+): Promise<void> {
+  const path = 'meta/settings';
+  try {
+    await setDoc(doc(db, 'meta', 'settings'), {
+      schoolCoverUrl: isSafeCloudUrl(settings.schoolCoverUrl)
+        ? settings.schoolCoverUrl.trim()
+        : SCHOOL_INFO.campusImage,
+      themes: sanitizeThemesList(
+        settings.themes.length > 0 ? settings.themes : DEFAULT_THEMES
+      ),
+      seeded: true,
+      updatedBy: sanitizeFirestoreId(uid, 'host'),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/* ---------- Stories CRUD (Host/Admin) ---------- */
+
+export async function createStoryInCloud(story: Story, uid: string): Promise<void> {
+  const id = sanitizeFirestoreId(story.id, 'story');
+  const path = `stories/${id}`;
+  try {
+    const payload = buildStoryDocument({ ...story, id }, uid, {
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'stories', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateStoryInCloud(
+  story: Story,
+  existingOwnerUid?: string
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Sign in as host to edit stories.');
+  const id = sanitizeFirestoreId(story.id, 'story');
+  const path = `stories/${id}`;
+  try {
+    const refDoc = doc(db, 'stories', id);
+    const snap = await getDoc(refDoc);
+    if (!snap.exists()) {
+      await createStoryInCloud(story, uid);
+      return;
+    }
+    const current = snap.data();
+    const ownerUid = existingOwnerUid || current.ownerUid || uid;
+    const payload = buildStoryDocument({ ...story, id }, ownerUid, {
+      createdAt: current.createdAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await updateDoc(refDoc, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteStoryInCloud(storyId: string): Promise<void> {
+  const id = sanitizeFirestoreId(storyId, 'story');
+  const path = `stories/${id}`;
+  try {
+    await deleteDoc(doc(db, 'stories', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateStoryReactionInCloud(
+  story: Story,
+  reaction: ReactionKey,
+  currentlyActive: boolean
+): Promise<void> {
+  if (!auth.currentUser?.emailVerified) return;
+  const id = sanitizeFirestoreId(story.id, 'story');
+  const path = `stories/${id}`;
+  const current = clampReactionMap(story.reactions);
+  const nextVal = Math.max(
+    0,
+    Math.min(BP_LIMITS.MAX_REACTION, current[reaction] + (currentlyActive ? -1 : 1))
+  );
+  const nextReactions = { ...current, [reaction]: nextVal };
+  try {
+    await updateDoc(doc(db, 'stories', id), {
+      reactions: nextReactions,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/* ---------- Albums CRUD (Host/Admin) ---------- */
+
+export async function createAlbumInCloud(album: Album, uid: string): Promise<void> {
+  const id = sanitizeFirestoreId(album.id, 'album');
+  const path = `albums/${id}`;
+  try {
+    const payload = buildAlbumDocument({ ...album, id }, uid, {
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'albums', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateAlbumInCloud(album: Album): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Sign in as host to edit albums.');
+  const id = sanitizeFirestoreId(album.id, 'album');
+  const path = `albums/${id}`;
+  try {
+    const refDoc = doc(db, 'albums', id);
+    const snap = await getDoc(refDoc);
+    if (!snap.exists()) {
+      await createAlbumInCloud(album, uid);
+      return;
+    }
+    const current = snap.data();
+    const payload = buildAlbumDocument({ ...album, id }, current.ownerUid || uid, {
+      createdAt: current.createdAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await updateDoc(refDoc, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAlbumInCloud(albumId: string): Promise<void> {
+  const id = sanitizeFirestoreId(albumId, 'album');
+  const path = `albums/${id}`;
+  try {
+    await deleteDoc(doc(db, 'albums', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/* ---------- Submissions Queue ---------- */
+
+export async function createSubmissionInCloud(
+  draft: CreateSubmissionDraft,
+  uid: string
+): Promise<void> {
+  const id = sanitizeFirestoreId(`sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, 'sub');
+  const path = `submissions/${id}`;
+  try {
+    const payload = buildSubmissionDocument({ ...draft, id }, uid, {
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'submissions', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function approveSubmissionInCloud(
+  sub: PendingSubmission,
+  albums: Album[],
+  hostUid: string
+): Promise<void> {
+  const subPath = `submissions/${sub.id}`;
+  try {
+    const batch = writeBatch(db);
+    if (sub.kind === 'story') {
+      const newStory = convertSubmissionToStory(sub);
+      const storyId = sanitizeFirestoreId(newStory.id, 'story');
+      const payload = buildStoryDocument({ ...newStory, id: storyId }, hostUid, {
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'stories', storyId), payload);
+    } else if (sub.targetAlbumId) {
+      const album = albums.find((a) => a.id === sub.targetAlbumId);
+      if (album) {
+        const addedPhotos: AlbumPhotoItem[] = sanitizeCloudPhotos(
+          sub.photos.map((p, idx) => ({
+            id: sanitizeFirestoreId(`${album.id}-sub-${sub.id}-${idx}`, 'photo'),
+            url: p.url,
+            title: p.title || `${sub.submitterName} Contribution`,
+            caption: p.caption || sub.caption,
+            alt: p.alt || album.title,
+          })),
+          BP_LIMITS.ALBUM_PHOTOS_MAX
+        );
+        const mergedPhotos = [...addedPhotos, ...album.photos].slice(0, BP_LIMITS.ALBUM_PHOTOS_MAX);
+        const refAlbum = doc(db, 'albums', album.id);
+        const snapAlbum = await getDoc(refAlbum);
+        const ownerUid = snapAlbum.exists() ? snapAlbum.data().ownerUid || hostUid : hostUid;
+        const createdAt = snapAlbum.exists()
+          ? snapAlbum.data().createdAt || serverTimestamp()
+          : serverTimestamp();
+        const payload = buildAlbumDocument({ ...album, photos: mergedPhotos }, ownerUid, {
+          createdAt,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(refAlbum, payload);
+      }
+    }
+    batch.update(doc(db, 'submissions', sub.id), {
+      status: 'approved',
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, subPath);
+  }
+}
+
+export async function rejectSubmissionInCloud(subId: string): Promise<void> {
+  const id = sanitizeFirestoreId(subId, 'sub');
+  const path = `submissions/${id}`;
+  try {
+    await updateDoc(doc(db, 'submissions', id), {
+      status: 'rejected',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}

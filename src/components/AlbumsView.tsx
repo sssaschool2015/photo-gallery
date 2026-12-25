@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Images, Pencil, Plus, Tag } from 'lucide-react';
+import { FolderPlus, Images, Pencil, Plus, Tag } from 'lucide-react';
 import { SCHOOL_INFO } from '../data/schoolData';
 import type { Album } from '../types/gallery';
 import { SafeImage } from './SchoolLogo';
@@ -11,6 +11,7 @@ interface AlbumsViewProps {
   onSelectAlbum: (album: Album) => void;
   onAddAlbumPictures: (albumId?: string) => void;
   onEditAlbum?: (album: Album) => void;
+  onNewAlbum?: () => void;
   onOpenAddTheme?: () => void;
 }
 
@@ -21,6 +22,7 @@ export function AlbumsView({
   onSelectAlbum,
   onAddAlbumPictures,
   onEditAlbum,
+  onNewAlbum,
   onOpenAddTheme,
 }: AlbumsViewProps) {
   const [selectedTheme, setSelectedTheme] = useState<string>('All');
@@ -51,6 +53,16 @@ export function AlbumsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-stretch sm:self-auto">
+          {isAdminAuthenticated && onNewAlbum && (
+            <button
+              type="button"
+              onClick={onNewAlbum}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-4 py-2.5 rounded-xl bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#115E59] transition-colors whitespace-nowrap shrink-0"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+              <span>New Album</span>
+            </button>
+          )}
           {isAdminAuthenticated && onOpenAddTheme && (
             <button
               type="button"

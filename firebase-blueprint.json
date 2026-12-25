@@ -1,0 +1,314 @@
+{
+  "entities": {
+    "GallerySettings": {
+      "title": "GallerySettings",
+      "description": "Global gallery appearance, active album themes, and starter-seed marker.",
+      "type": "object",
+      "properties": {
+        "schoolCoverUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^(/src/assets/|https?://).+$",
+          "description": "Safe URL for the school campus cover photograph."
+        },
+        "themes": {
+          "type": "array",
+          "description": "Bounded list of up to 40 curated album theme names."
+        },
+        "seeded": {
+          "type": "boolean",
+          "description": "Sentinel flag indicating whether starter gallery content was published."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who last updated settings."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": ["schoolCoverUrl", "themes", "seeded", "updatedBy", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Authorized host or school administrator role entry.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["host", "admin"]
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "role", "addedAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "Published school memory story card with bounded photos and reaction counts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorRole": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorInitials": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "dateLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "isoDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "month": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "term": {
+          "type": "string",
+          "enum": ["Term 1", "Term 2", "Examinations", "Annual Day"]
+        },
+        "stream": {
+          "type": "string",
+          "enum": ["Academics", "Co-Academics", "Seva & Values"]
+        },
+        "wing": {
+          "type": "string",
+          "enum": [
+            "Whole School Community",
+            "Primary Wing (Grades 1–3)",
+            "Upper Primary (Grades 4–5)",
+            "Middle Wing (Grades 6–8)",
+            "Senior Wing (Grades 9–10)"
+          ]
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "caption": { "type": "string", "maxLength": 400 },
+        "evidenceQuote": { "type": "string", "maxLength": 400 },
+        "values": {
+          "type": "array",
+          "description": "1 to 3 character value labels."
+        },
+        "photos": {
+          "type": "array",
+          "description": "1 to 12 photo objects ({id, url, title, caption, alt})."
+        },
+        "reactions": {
+          "type": "object",
+          "description": "Non-negative integer counters for cherish, inspired, gratitude, applause."
+        },
+        "albumId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "authorName",
+        "authorRole",
+        "authorInitials",
+        "dateLabel",
+        "isoDate",
+        "month",
+        "academicYear",
+        "term",
+        "stream",
+        "wing",
+        "title",
+        "caption",
+        "evidenceQuote",
+        "values",
+        "photos",
+        "reactions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Album": {
+      "title": "Album",
+      "description": "Curated school memory album collection with cover photo and bounded photo list.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 320 },
+        "theme": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "term": {
+          "type": "string",
+          "enum": ["Term 1", "Term 2", "Examinations", "Annual Day"]
+        },
+        "wing": {
+          "type": "string",
+          "enum": [
+            "Whole School Community",
+            "Primary Wing (Grades 1–3)",
+            "Upper Primary (Grades 4–5)",
+            "Middle Wing (Grades 6–8)",
+            "Senior Wing (Grades 9–10)"
+          ]
+        },
+        "coverUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^(/src/assets/|https?://).+$"
+        },
+        "photos": {
+          "type": "array",
+          "description": "1 to 24 photo objects ({id, url, title, caption, alt})."
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "title",
+        "description",
+        "theme",
+        "academicYear",
+        "term",
+        "wing",
+        "coverUrl",
+        "photos",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PendingSubmission": {
+      "title": "PendingSubmission",
+      "description": "Community story or album photo request awaiting host consent review. Contains submitter PII so reads are strictly admin-only.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": { "type": "string", "enum": ["story", "album"] },
+        "submitterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "contact": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "caption": { "type": "string", "maxLength": 400 },
+        "evidenceQuote": { "type": "string", "maxLength": 400 },
+        "isoDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "term": {
+          "type": "string",
+          "enum": ["Term 1", "Term 2", "Examinations", "Annual Day"]
+        },
+        "month": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "stream": {
+          "type": "string",
+          "enum": ["Academics", "Co-Academics", "Seva & Values"]
+        },
+        "wing": {
+          "type": "string",
+          "enum": [
+            "Whole School Community",
+            "Primary Wing (Grades 1–3)",
+            "Upper Primary (Grades 4–5)",
+            "Middle Wing (Grades 6–8)",
+            "Senior Wing (Grades 9–10)"
+          ]
+        },
+        "values": { "type": "array" },
+        "targetAlbumId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "photos": { "type": "array" },
+        "submittedAt": { "type": "string", "maxLength": 40 },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "authorUid",
+        "kind",
+        "submitterName",
+        "contact",
+        "title",
+        "caption",
+        "evidenceQuote",
+        "isoDate",
+        "academicYear",
+        "term",
+        "month",
+        "stream",
+        "wing",
+        "values",
+        "photos",
+        "submittedAt",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/GallerySettings" },
+      "description": "Global school gallery settings (docId == 'settings'). Public read, admin write."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Authorized host and administrator directory. Admin/self read, admin write."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "Published school memory stories. Public read, admin full CRUD, verified-user +/-1 reaction updates."
+    },
+    "/albums/{albumId}": {
+      "schema": { "$ref": "#/entities/Album" },
+      "description": "Curated school photo albums. Public read, admin full CRUD."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/PendingSubmission" },
+      "description": "Pending parent/teacher submissions containing PII (contact). Admin read/update/delete, verified-user create with authorUid == auth.uid and status == 'pending'."
+    }
+  }
+}

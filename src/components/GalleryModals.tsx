@@ -18,6 +18,8 @@ interface LightboxModalProps {
   photos: StoryPhoto[];
   initialIndex: number;
   title: string;
+  isAdminAuthenticated?: boolean;
+  onEditPhoto?: (photo: StoryPhoto) => void;
   onClose: () => void;
 }
 
@@ -26,6 +28,8 @@ export function LightboxModal({
   photos,
   initialIndex,
   title,
+  isAdminAuthenticated = false,
+  onEditPhoto,
   onClose,
 }: LightboxModalProps) {
   const [index, setIndex] = useState(initialIndex);
@@ -73,7 +77,18 @@ export function LightboxModal({
           <p className="text-sm font-medium text-white truncate">{title}</p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {isAdminAuthenticated && onEditPhoto && (
+            <button
+              type="button"
+              onClick={() => onEditPhoto(active)}
+              aria-label="Edit this photograph"
+              className="inline-flex items-center gap-1 h-9 sm:h-8 px-2.5 rounded-lg bg-[#F5A623] text-[#1B2A49] text-xs font-semibold hover:bg-[#E5951A] whitespace-nowrap"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Edit Photo</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
@@ -200,6 +215,7 @@ interface AlbumDetailModalProps {
   onOpenLightbox: (photos: StoryPhoto[], initialIndex: number, title: string) => void;
   onAddPicturesToAlbum: (albumId: string) => void;
   onEditAlbum?: (album: Album) => void;
+  onEditPhoto?: (album: Album, photo: StoryPhoto) => void;
 }
 
 export function AlbumDetailModal({
@@ -209,6 +225,7 @@ export function AlbumDetailModal({
   onOpenLightbox,
   onAddPicturesToAlbum,
   onEditAlbum,
+  onEditPhoto,
 }: AlbumDetailModalProps) {
   if (!album) return null;
 
@@ -268,35 +285,50 @@ export function AlbumDetailModal({
         <div className="p-4 sm:p-6 overflow-y-auto">
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
             {album.photos.map((photo, idx) => (
-              <button
+              <div
                 key={photo.id}
-                type="button"
-                onClick={() => onOpenLightbox(album.photos, idx, album.title)}
-                aria-label={`Open album photograph ${idx + 1}: ${photo.title || photo.alt}`}
-                className="text-left rounded-xl overflow-hidden bg-[#FDFBF7] border border-[#1B2A49]/10 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49] flex flex-col"
+                className="relative rounded-xl overflow-hidden bg-[#FDFBF7] border border-[#1B2A49]/10 group flex flex-col"
               >
-                <div className="aspect-[4/3] w-full overflow-hidden bg-[#EAE1D2]">
-                  <SafeImage
-                    src={photo.url}
-                    alt={photo.alt}
-                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
-                  />
-                </div>
-                {(photo.title || photo.caption) && (
-                  <div className="p-2.5 space-y-0.5">
-                    {photo.title && (
-                      <p className="text-xs font-semibold text-[#1B2A49] line-clamp-1">
-                        {photo.title}
-                      </p>
-                    )}
-                    {photo.caption && (
-                      <p className="text-[11px] text-[#1B2A49]/65 line-clamp-2">
-                        {photo.caption}
-                      </p>
-                    )}
+                <button
+                  type="button"
+                  onClick={() => onOpenLightbox(album.photos, idx, album.title)}
+                  aria-label={`Open album photograph ${idx + 1}: ${photo.title || photo.alt}`}
+                  className="text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49] flex flex-col flex-1"
+                >
+                  <div className="aspect-[4/3] w-full overflow-hidden bg-[#EAE1D2]">
+                    <SafeImage
+                      src={photo.url}
+                      alt={photo.alt}
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                    />
                   </div>
+                  {(photo.title || photo.caption) && (
+                    <div className="p-2.5 space-y-0.5">
+                      {photo.title && (
+                        <p className="text-xs font-semibold text-[#1B2A49] line-clamp-1">
+                          {photo.title}
+                        </p>
+                      )}
+                      {photo.caption && (
+                        <p className="text-[11px] text-[#1B2A49]/65 line-clamp-2">
+                          {photo.caption}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </button>
+                {isAdminAuthenticated && onEditPhoto && (
+                  <button
+                    type="button"
+                    onClick={() => onEditPhoto(album, photo)}
+                    aria-label={`Edit album photo ${idx + 1}: ${photo.title || photo.alt}`}
+                    className="absolute top-2 right-2 inline-flex items-center gap-1 h-8 px-2 rounded-lg bg-[#1B2A49]/90 hover:bg-[#1B2A49] text-white text-[11px] font-semibold shadow-sm"
+                  >
+                    <Pencil className="w-3 h-3 text-[#F5A623]" />
+                    <span>Edit</span>
+                  </button>
                 )}
-              </button>
+              </div>
             ))}
           </div>
         </div>

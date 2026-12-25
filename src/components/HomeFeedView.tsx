@@ -50,6 +50,7 @@ interface HomeFeedViewProps {
   isAdminAuthenticated?: boolean;
   onEditSchoolCover?: () => void;
   onEditStory?: (story: Story) => void;
+  onEditPhoto?: (story: Story, photo: StoryPhoto) => void;
   onOpenStoryHighlight: (highlightIndex: number) => void;
   onUpdateFilters: (patch: Partial<FeedFilters>) => void;
   onResetFilters: () => void;
@@ -77,6 +78,7 @@ export function HomeFeedView({
   isAdminAuthenticated = false,
   onEditSchoolCover,
   onEditStory,
+  onEditPhoto,
   onOpenStoryHighlight,
   onUpdateFilters,
   onResetFilters,
@@ -471,6 +473,7 @@ export function HomeFeedView({
                 userReactions={userReactionsMap[story.id] || {}}
                 isAdminAuthenticated={isAdminAuthenticated}
                 onEditStory={onEditStory}
+                onEditPhoto={onEditPhoto}
                 onToggleSave={onToggleSave}
                 onReact={onReact}
                 onOpenLightbox={onOpenLightbox}

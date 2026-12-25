@@ -31,6 +31,7 @@ interface StoryCardProps {
   userReactions: Partial<Record<ReactionKey, boolean>>;
   isAdminAuthenticated?: boolean;
   onEditStory?: (story: Story) => void;
+  onEditPhoto?: (story: Story, photo: StoryPhoto) => void;
   onToggleSave: (storyId: string) => void;
   onReact: (storyId: string, reaction: ReactionKey) => void;
   onOpenLightbox: (photos: StoryPhoto[], initialIndex: number, title: string) => void;
@@ -59,6 +60,7 @@ export function StoryCard({
   userReactions,
   isAdminAuthenticated = false,
   onEditStory,
+  onEditPhoto,
   onToggleSave,
   onReact,
   onOpenLightbox,
@@ -113,18 +115,31 @@ export function StoryCard({
     if (totalPhotos === 1) {
       return (
         <div className="space-y-1.5">
-          <button
-            type="button"
-            onClick={() => onOpenLightbox(photos, 0, story.title)}
-            aria-label={`Open photograph 1 of 1: ${photos[0].alt}`}
-            className="relative block w-full aspect-[16/10] rounded-xl overflow-hidden bg-[#EAE1D2] group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49]"
-          >
-            <SafeImage
-              src={photos[0].url}
-              alt={photos[0].alt}
-              className="w-full h-full object-cover group-hover:scale-[1.015] transition-transform duration-300"
-            />
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => onOpenLightbox(photos, 0, story.title)}
+              aria-label={`Open photograph 1 of 1: ${photos[0].alt}`}
+              className="relative block w-full aspect-[16/10] rounded-xl overflow-hidden bg-[#EAE1D2] group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49]"
+            >
+              <SafeImage
+                src={photos[0].url}
+                alt={photos[0].alt}
+                className="w-full h-full object-cover group-hover:scale-[1.015] transition-transform duration-300"
+              />
+            </button>
+            {isAdminAuthenticated && onEditPhoto && (
+              <button
+                type="button"
+                onClick={() => onEditPhoto(story, photos[0])}
+                aria-label={`Edit photograph ${photos[0].title || photos[0].alt}`}
+                className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-[#1B2A49]/90 text-white text-[11px] font-semibold shadow-sm hover:bg-[#1B2A49]"
+              >
+                <Pencil className="w-3 h-3 text-[#F5A623]" />
+                <span>Edit Photo</span>
+              </button>
+            )}
+          </div>
           {(photos[0].title || photos[0].caption) && (
             <div className="px-1">
               {photos[0].title && (
@@ -143,48 +158,11 @@ export function StoryCard({
       return (
         <div className="grid grid-cols-2 gap-2.5">
           {photos.map((photo, idx) => (
-            <button
-              key={photo.id}
-              type="button"
-              onClick={() => onOpenLightbox(photos, idx, story.title)}
-              aria-label={`Open photograph ${idx + 1} of ${totalPhotos}: ${photo.alt}`}
-              className="relative block w-full aspect-[4/3] rounded-xl overflow-hidden bg-[#EAE1D2] group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49]"
-            >
-              <SafeImage
-                src={photo.url}
-                alt={photo.alt}
-                className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-              />
-              {renderPhotoOverlay(photo)}
-            </button>
-          ))}
-        </div>
-      );
-    }
-
-    if (totalPhotos === 3) {
-      return (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <button
-            type="button"
-            onClick={() => onOpenLightbox(photos, 0, story.title)}
-            aria-label={`Open photograph 1 of 3: ${photos[0].alt}`}
-            className="relative sm:col-span-2 block w-full aspect-[4/3] sm:aspect-auto sm:h-full rounded-xl overflow-hidden bg-[#EAE1D2] group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49]"
-          >
-            <SafeImage
-              src={photos[0].url}
-              alt={photos[0].alt}
-              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-            />
-            {renderPhotoOverlay(photos[0])}
-          </button>
-          <div className="grid grid-cols-2 sm:grid-cols-1 gap-2.5">
-            {photos.slice(1, 3).map((photo, idx) => (
+            <div key={photo.id} className="relative">
               <button
-                key={photo.id}
                 type="button"
-                onClick={() => onOpenLightbox(photos, idx + 1, story.title)}
-                aria-label={`Open photograph ${idx + 2} of 3: ${photo.alt}`}
+                onClick={() => onOpenLightbox(photos, idx, story.title)}
+                aria-label={`Open photograph ${idx + 1} of ${totalPhotos}: ${photo.alt}`}
                 className="relative block w-full aspect-[4/3] rounded-xl overflow-hidden bg-[#EAE1D2] group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49]"
               >
                 <SafeImage
@@ -194,6 +172,80 @@ export function StoryCard({
                 />
                 {renderPhotoOverlay(photo)}
               </button>
+              {isAdminAuthenticated && onEditPhoto && (
+                <button
+                  type="button"
+                  onClick={() => onEditPhoto(story, photo)}
+                  aria-label={`Edit photograph ${idx + 1} in ${story.title}`}
+                  className="absolute top-2 right-2 inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-[#1B2A49]/90 text-white text-[10.5px] font-semibold shadow-sm hover:bg-[#1B2A49]"
+                >
+                  <Pencil className="w-3 h-3 text-[#F5A623]" />
+                  <span>Edit</span>
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (totalPhotos === 3) {
+      return (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="relative sm:col-span-2">
+            <button
+              type="button"
+              onClick={() => onOpenLightbox(photos, 0, story.title)}
+              aria-label={`Open photograph 1 of 3: ${photos[0].alt}`}
+              className="relative block w-full aspect-[4/3] sm:aspect-auto sm:h-full rounded-xl overflow-hidden bg-[#EAE1D2] group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49]"
+            >
+              <SafeImage
+                src={photos[0].url}
+                alt={photos[0].alt}
+                className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+              />
+              {renderPhotoOverlay(photos[0])}
+            </button>
+            {isAdminAuthenticated && onEditPhoto && (
+              <button
+                type="button"
+                onClick={() => onEditPhoto(story, photos[0])}
+                aria-label={`Edit photograph 1 in ${story.title}`}
+                className="absolute top-2 right-2 inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-[#1B2A49]/90 text-white text-[10.5px] font-semibold shadow-sm hover:bg-[#1B2A49]"
+              >
+                <Pencil className="w-3 h-3 text-[#F5A623]" />
+                <span>Edit</span>
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-1 gap-2.5">
+            {photos.slice(1, 3).map((photo, idx) => (
+              <div key={photo.id} className="relative">
+                <button
+                  type="button"
+                  onClick={() => onOpenLightbox(photos, idx + 1, story.title)}
+                  aria-label={`Open photograph ${idx + 2} of 3: ${photo.alt}`}
+                  className="relative block w-full aspect-[4/3] rounded-xl overflow-hidden bg-[#EAE1D2] group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49]"
+                >
+                  <SafeImage
+                    src={photo.url}
+                    alt={photo.alt}
+                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                  />
+                  {renderPhotoOverlay(photo)}
+                </button>
+                {isAdminAuthenticated && onEditPhoto && (
+                  <button
+                    type="button"
+                    onClick={() => onEditPhoto(story, photo)}
+                    aria-label={`Edit photograph ${idx + 2} in ${story.title}`}
+                    className="absolute top-2 right-2 inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-[#1B2A49]/90 text-white text-[10.5px] font-semibold shadow-sm hover:bg-[#1B2A49]"
+                  >
+                    <Pencil className="w-3 h-3 text-[#F5A623]" />
+                    <span>Edit</span>
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         </div>
@@ -205,26 +257,38 @@ export function StoryCard({
     return (
       <div className="grid grid-cols-2 gap-2.5">
         {visiblePhotos.map((photo, idx) => (
-          <button
-            key={photo.id}
-            type="button"
-            onClick={() => onOpenLightbox(photos, idx, story.title)}
-            aria-label={`Open photograph ${idx + 1} of ${totalPhotos}: ${photo.alt}`}
-            className="relative block w-full aspect-[4/3] rounded-xl overflow-hidden bg-[#EAE1D2] group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49]"
-          >
-            <SafeImage
-              src={photo.url}
-              alt={photo.alt}
-              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-            />
-            {idx === 3 && remaining > 0 ? (
-              <span className="absolute inset-0 bg-[#1B2A49]/55 text-white font-semibold text-lg flex items-center justify-center tabular-nums">
-                +{remaining}
-              </span>
-            ) : (
-              renderPhotoOverlay(photo)
+          <div key={photo.id} className="relative">
+            <button
+              type="button"
+              onClick={() => onOpenLightbox(photos, idx, story.title)}
+              aria-label={`Open photograph ${idx + 1} of ${totalPhotos}: ${photo.alt}`}
+              className="relative block w-full aspect-[4/3] rounded-xl overflow-hidden bg-[#EAE1D2] group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B2A49]"
+            >
+              <SafeImage
+                src={photo.url}
+                alt={photo.alt}
+                className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+              />
+              {idx === 3 && remaining > 0 ? (
+                <span className="absolute inset-0 bg-[#1B2A49]/55 text-white font-semibold text-lg flex items-center justify-center tabular-nums">
+                  +{remaining}
+                </span>
+              ) : (
+                renderPhotoOverlay(photo)
+              )}
+            </button>
+            {isAdminAuthenticated && onEditPhoto && !(idx === 3 && remaining > 0) && (
+              <button
+                type="button"
+                onClick={() => onEditPhoto(story, photo)}
+                aria-label={`Edit photograph ${idx + 1} in ${story.title}`}
+                className="absolute top-2 right-2 inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-[#1B2A49]/90 text-white text-[10.5px] font-semibold shadow-sm hover:bg-[#1B2A49]"
+              >
+                <Pencil className="w-3 h-3 text-[#F5A623]" />
+                <span>Edit</span>
+              </button>
             )}
-          </button>
+          </div>
         ))}
       </div>
     );
@@ -271,6 +335,17 @@ export function StoryCard({
                 {carouselIndex + 1} / {totalPhotos}
               </span>
             </>
+          )}
+          {isAdminAuthenticated && onEditPhoto && (
+            <button
+              type="button"
+              onClick={() => onEditPhoto(story, activePhoto)}
+              aria-label={`Edit carousel photograph ${carouselIndex + 1}`}
+              className="absolute top-3 left-3 inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-[#1B2A49]/90 text-white text-[11px] font-semibold shadow-sm hover:bg-[#1B2A49]"
+            >
+              <Pencil className="w-3 h-3 text-[#F5A623]" />
+              <span>Edit Photo</span>
+            </button>
           )}
         </div>
         {(activePhoto.title || activePhoto.caption) && (

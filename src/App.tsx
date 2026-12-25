@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   AddThemeModal,
   AdminBar,
+  type EditablePhotoContext,
   EditAlbumModal,
+  EditPhotoModal,
   EditSchoolCoverModal,
   EditStoryModal,
 } from './components/AdminEditModals';
@@ -23,53 +26,73 @@ import { TermJourneyView } from './components/TermJourneyView';
 import {
   ACADEMIC_YEARS,
   CHARACTER_VALUES,
+  DEFAULT_THEMES,
+  INITIAL_ALBUMS,
+  INITIAL_MILESTONES,
+  INITIAL_STORIES,
   SCHOOL_INFO,
   STORY_HIGHLIGHTS,
 } from './data/schoolData';
+import {
+  type CloudSettings,
+  type CreateSubmissionDraft,
+  approveSubmissionInCloud,
+  checkIsHostAdmin,
+  createAlbumInCloud,
+  createStoryInCloud,
+  createSubmissionInCloud,
+  deleteAlbumInCloud,
+  deleteStoryInCloud,
+  rejectSubmissionInCloud,
+  saveSettingsToCloud,
+  seedStarterGalleryToCloud,
+  signInWithGoogle,
+  signOutAccount,
+  subscribeAdminSubmissions,
+  subscribeAuth,
+  subscribePublicAlbums,
+  subscribePublicSettings,
+  subscribePublicStories,
+  updateAlbumInCloud,
+  updateStoryInCloud,
+  updateStoryReactionInCloud,
+} from './services/galleryService';
 import type {
   Album,
   CharacterValueId,
   FeedFilters,
   Milestone,
   NavSection,
+  PendingSubmission,
   ReactionKey,
   Story,
   StoryHighlight,
   StoryPhoto,
   SubmissionKind,
 } from './types/gallery';
-import { DEFAULT_FILTERS, filterStories } from './utils/galleryLogic';
-import {
-  type CreateSubmissionInput,
-  type LocalGalleryState,
-  type UpdateAlbumInput,
-  type UpdateStoryInput,
-  addLocalTheme,
-  approveLocalSubmission,
-  claimLocalAdmin,
-  createLocalSubmission,
-  createSeedGalleryState,
-  deleteLocalStory,
-  getPendingCount,
-  loadGalleryState,
-  rejectLocalSubmission,
-  saveGalleryState,
-  toggleLocalReaction,
-  updateLocalAlbum,
-  updateLocalSchoolCover,
-  updateLocalStory,
-  verifyLocalAdminLogin,
-} from './utils/localGalleryStore';
+import { DEFAULT_FILTERS, filterStories, toggleStoryReaction } from './utils/galleryLogic';
 
 const SAVED_STORAGE_KEY = 'sai_anandam_saved_stories_v1';
 const REACTIONS_STORAGE_KEY = 'sai_anandam_reactions_v1';
 
 export default function App() {
   const [activeNav, setActiveNav] = useState<NavSection>('home');
-  const [galleryState, setGalleryState] = useState<LocalGalleryState>(() =>
-    typeof window !== 'undefined' ? loadGalleryState() : createSeedGalleryState()
-  );
 
+  // Firebase Auth state
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isHostAdmin, setIsHostAdmin] = useState(false);
+
+  // Cloud Firestore state
+  const [cloudSettings, setCloudSettings] = useState<CloudSettings | null>(null);
+  const [cloudStories, setCloudStories] = useState<Story[]>([]);
+  const [cloudAlbums, setCloudAlbums] = useState<Album[]>([]);
+  const [cloudLoaded, setCloudLoaded] = useState(false);
+  const [submissions, setSubmissions] = useState<PendingSubmission[]>([]);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [localReactionOverrides, setLocalReactionOverrides] = useState<Record<string, Story>>({});
+
+  // Preferences kept strictly per-browser
   const [filters, setFilters] = useState<FeedFilters>(DEFAULT_FILTERS);
   const [savedIds, setSavedIds] = useState<string[]>(() => {
     try {
@@ -94,9 +117,6 @@ export default function App() {
   const [activeHighlightIndex, setActiveHighlightIndex] = useState<number | null>(null);
   const [viewedHighlightIds, setViewedHighlightIds] = useState<string[]>([]);
 
-  // Local Admin session kept strictly in React memory
-  const [signedInAdminId, setSignedInAdminId] = useState<string | null>(null);
-
   // Modals
   const [submissionOpen, setSubmissionOpen] = useState(false);
   const [submissionKind, setSubmissionKind] = useState<SubmissionKind>('story');
@@ -104,7 +124,10 @@ export default function App() {
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [editingAlbum, setEditingAlbum] = useState<Album | null>(null);
+  const [creatingAlbum, setCreatingAlbum] = useState(false);
   const [editingStory, setEditingStory] = useState<Story | null>(null);
+  const [creatingStory, setCreatingStory] = useState(false);
+  const [editingPhotoCtx, setEditingPhotoCtx] = useState<EditablePhotoContext | null>(null);
   const [editingCoverOpen, setEditingCoverOpen] = useState(false);
   const [addThemeOpen, setAddThemeOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
@@ -113,6 +136,8 @@ export default function App() {
     photos: StoryPhoto[];
     initialIndex: number;
     title: string;
+    sourceType?: 'story' | 'album';
+    parentId?: string;
   }>({
     isOpen: false,
     photos: [],
@@ -120,23 +145,69 @@ export default function App() {
     title: '',
   });
 
-  const commitGalleryState = useCallback(
-    (nextState: LocalGalleryState): { ok: boolean; error?: string } => {
-      const persisted = saveGalleryState(nextState);
-      if (!persisted.ok) {
-        return persisted;
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    window.setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  // Auth listener
+  useEffect(() => {
+    return subscribeAuth(async (user) => {
+      setAuthUser(user);
+      if (user) {
+        const host = await checkIsHostAdmin(user);
+        setIsHostAdmin(host);
+      } else {
+        setIsHostAdmin(false);
+        setSubmissions([]);
       }
-      setGalleryState(nextState);
-      return { ok: true };
-    },
-    []
-  );
+      setAuthReady(true);
+    });
+  }, []);
+
+  // Live public Firestore subscriptions (zero PII, bounded)
+  useEffect(() => {
+    const unsubSettings = subscribePublicSettings(
+      (s) => setCloudSettings(s),
+      () => {}
+    );
+    const unsubStories = subscribePublicStories(
+      (list) => {
+        setCloudStories(list);
+        setCloudLoaded(true);
+      },
+      () => setCloudLoaded(true)
+    );
+    const unsubAlbums = subscribePublicAlbums(
+      (list) => setCloudAlbums(list),
+      () => {}
+    );
+    return () => {
+      unsubSettings();
+      unsubStories();
+      unsubAlbums();
+    };
+  }, []);
+
+  // Admin-only live submissions listener
+  useEffect(() => {
+    if (!authReady || !isHostAdmin) {
+      setSubmissions([]);
+      return;
+    }
+    return subscribeAdminSubmissions(
+      (list) => setSubmissions(list),
+      () => {}
+    );
+  }, [authReady, isHostAdmin]);
 
   useEffect(() => {
     try {
       localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(savedIds));
     } catch {
-      // Ignore storage quota errors
+      // Ignore storage errors
     }
   }, [savedIds]);
 
@@ -144,13 +215,37 @@ export default function App() {
     try {
       localStorage.setItem(REACTIONS_STORAGE_KEY, JSON.stringify(userReactionsMap));
     } catch {
-      // Ignore storage quota errors
+      // Ignore storage errors
     }
   }, [userReactionsMap]);
 
-  const { stories, albums, milestones, themes, schoolCoverUrl, submissions } = galleryState;
-  const pendingCount = useMemo(() => getPendingCount(galleryState), [galleryState]);
-  const isAdminAuthenticated = Boolean(signedInAdminId);
+  // Display starter demo gallery gracefully before the host seeds Firestore
+  const isCloudSeeded = Boolean(cloudSettings?.seeded) || cloudStories.length > 0 || cloudAlbums.length > 0;
+  const stories: Story[] = useMemo(() => {
+    const base = isCloudSeeded ? cloudStories : INITIAL_STORIES;
+    if (Object.keys(localReactionOverrides).length === 0) return base;
+    return base.map((s) => localReactionOverrides[s.id] || s);
+  }, [isCloudSeeded, cloudStories, localReactionOverrides]);
+
+  const albums: Album[] = useMemo(
+    () => (isCloudSeeded ? cloudAlbums : INITIAL_ALBUMS),
+    [isCloudSeeded, cloudAlbums]
+  );
+
+  const themes: string[] = useMemo(
+    () =>
+      cloudSettings?.themes && cloudSettings.themes.length > 0
+        ? cloudSettings.themes
+        : DEFAULT_THEMES,
+    [cloudSettings]
+  );
+
+  const schoolCoverUrl = cloudSettings?.schoolCoverUrl || SCHOOL_INFO.campusImage;
+  const milestones: Milestone[] = INITIAL_MILESTONES;
+  const pendingCount = useMemo(
+    () => submissions.filter((s) => s.status === 'pending').length,
+    [submissions]
+  );
 
   const availableYears = useMemo(() => {
     const yearSet = new Set<string>(ACADEMIC_YEARS);
@@ -185,6 +280,8 @@ export default function App() {
   };
 
   const handleReact = (storyId: string, reaction: ReactionKey) => {
+    const target = stories.find((s) => s.id === storyId);
+    if (!target) return;
     const currentlyActive = Boolean(userReactionsMap[storyId]?.[reaction]);
     setUserReactionsMap((prev) => ({
       ...prev,
@@ -193,9 +290,22 @@ export default function App() {
         [reaction]: !currentlyActive,
       },
     }));
-    const nextState = toggleLocalReaction(galleryState, storyId, reaction, currentlyActive);
-    saveGalleryState(nextState);
-    setGalleryState(nextState);
+    const optimistic = toggleStoryReaction(target, reaction, currentlyActive);
+    setLocalReactionOverrides((prev) => ({ ...prev, [storyId]: optimistic }));
+
+    if (authUser?.emailVerified && isCloudSeeded) {
+      updateStoryReactionInCloud(target, reaction, currentlyActive)
+        .then(() => {
+          setLocalReactionOverrides((prev) => {
+            const copy = { ...prev };
+            delete copy[storyId];
+            return copy;
+          });
+        })
+        .catch(() => {
+          // Keep local reaction display
+        });
+    }
   };
 
   const handleOpenComposer = (kind: SubmissionKind, albumId?: string) => {
@@ -204,131 +314,195 @@ export default function App() {
     setSubmissionOpen(true);
   };
 
-  const handleCreateSubmission = (input: CreateSubmissionInput) => {
-    const result = createLocalSubmission(galleryState, input);
-    if (!result.ok) {
-      return result;
-    }
-    const saved = commitGalleryState(result.state);
-    if (!saved.ok) {
-      return { ok: false as const, error: saved.error || 'Could not save submission.' };
-    }
-    return { ok: true as const, pendingCount: result.pendingCount };
-  };
-
-  const handleAdminClaim = async (adminId: string, password: string) => {
-    const result = await claimLocalAdmin(galleryState, adminId, password);
+  const handleGoogleSignIn = async (): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const result = await signInWithGoogle();
     if (!result.ok) return result;
-    const saved = commitGalleryState(result.state);
-    if (!saved.ok) {
-      return { ok: false as const, error: saved.error || 'Could not save admin credentials.' };
+    const host = await checkIsHostAdmin(result.user);
+    setIsHostAdmin(host);
+    if (host) {
+      showToast('Signed in to Host Mode');
     }
-    setSignedInAdminId(result.adminId);
-    return { ok: true as const, adminId: result.adminId };
+    return { ok: true };
   };
 
-  const handleAdminLogin = async (adminId: string, password: string) => {
-    const result = await verifyLocalAdminLogin(galleryState, adminId, password);
-    if (!result.ok) return result;
-    setSignedInAdminId(result.adminId);
-    return { ok: true as const, adminId: result.adminId };
-  };
-
-  const handleAdminLogout = () => {
-    setSignedInAdminId(null);
+  const handleSignOut = async () => {
+    await signOutAccount();
     setEditingAlbum(null);
+    setCreatingAlbum(false);
     setEditingStory(null);
+    setCreatingStory(false);
+    setEditingPhotoCtx(null);
     setEditingCoverOpen(false);
     setAddThemeOpen(false);
+    showToast('Signed out');
   };
 
-  const handleApproveSubmission = (id: string) => {
-    const result = approveLocalSubmission(galleryState, id);
-    if (!result.ok) return;
-    commitGalleryState(result.state);
-  };
-
-  const handleRejectSubmission = (id: string) => {
-    const result = rejectLocalSubmission(galleryState, id);
-    commitGalleryState(result.state);
-  };
-
-  const handleSaveAlbum = (albumId: string, input: UpdateAlbumInput) => {
-    const result = updateLocalAlbum(galleryState, albumId, input);
-    if (!result.ok) return result;
-    const saved = commitGalleryState(result.state);
-    if (!saved.ok) {
-      return { ok: false as const, error: saved.error || 'Could not save album changes.' };
+  const ensureCloudSeededForHost = useCallback(async () => {
+    if (!authUser) throw new Error('Please sign in as host.');
+    if (!isCloudSeeded) {
+      await seedStarterGalleryToCloud(authUser.uid);
     }
-    return { ok: true as const };
+  }, [authUser, isCloudSeeded]);
+
+  const handleSeedCloud = async () => {
+    if (!authUser) return;
+    await seedStarterGalleryToCloud(authUser.uid);
+    showToast('Starter gallery published to cloud!');
   };
 
-  const handleSaveStory = (storyId: string, input: UpdateStoryInput) => {
-    const result = updateLocalStory(galleryState, storyId, input);
-    if (!result.ok) return result;
-    const saved = commitGalleryState(result.state);
-    if (!saved.ok) {
-      return { ok: false as const, error: saved.error || 'Could not save story changes.' };
+  const handleSubmitCloud = async (draft: CreateSubmissionDraft) => {
+    if (!authUser) throw new Error('Please sign in with Google to submit.');
+    await createSubmissionInCloud(draft, authUser.uid);
+    showToast('Submission sent for host approval');
+  };
+
+  const handleApproveSubmission = async (sub: PendingSubmission) => {
+    if (!authUser) return;
+    await ensureCloudSeededForHost();
+    await approveSubmissionInCloud(sub, albums, authUser.uid);
+    showToast('Submission approved and published');
+  };
+
+  const handleRejectSubmission = async (id: string) => {
+    await rejectSubmissionInCloud(id);
+    showToast('Submission rejected');
+  };
+
+  const handleSaveAlbum = async (album: Album, isNew: boolean, newTheme?: string) => {
+    if (!authUser) throw new Error('Please sign in as host.');
+    await ensureCloudSeededForHost();
+    if (isNew) {
+      await createAlbumInCloud(album, authUser.uid);
+    } else {
+      await updateAlbumInCloud(album);
     }
-    return { ok: true as const };
-  };
-
-  const handleDeleteStory = (storyId: string) => {
-    const nextState = deleteLocalStory(galleryState, storyId);
-    commitGalleryState(nextState);
-  };
-
-  const handleSaveSchoolCover = (coverUrl: string) => {
-    const result = updateLocalSchoolCover(galleryState, coverUrl);
-    if (!result.ok) return result;
-    const saved = commitGalleryState(result.state);
-    if (!saved.ok) {
-      return { ok: false as const, error: saved.error || 'Could not save cover photo.' };
+    if (newTheme && !themes.some((t) => t.toLowerCase() === newTheme.toLowerCase())) {
+      await saveSettingsToCloud(
+        { schoolCoverUrl, themes: [...themes, newTheme], seeded: true },
+        authUser.uid
+      );
     }
-    return { ok: true as const };
+    showToast(isNew ? 'Album published' : 'Album saved to cloud');
   };
 
-  const handleAddTheme = (rawTheme: string) => {
-    const result = addLocalTheme(galleryState, rawTheme);
-    if (!result.ok) return result;
-    const saved = commitGalleryState(result.state);
-    if (!saved.ok) {
-      return { ok: false as const, error: saved.error || 'Could not save new theme.' };
+  const handleDeleteAlbum = async (albumId: string) => {
+    await ensureCloudSeededForHost();
+    await deleteAlbumInCloud(albumId);
+    if (selectedAlbumId === albumId) setSelectedAlbumId(null);
+    showToast('Album removed');
+  };
+
+  const handleSaveStory = async (story: Story, isNew: boolean) => {
+    if (!authUser) throw new Error('Please sign in as host.');
+    await ensureCloudSeededForHost();
+    if (isNew) {
+      await createStoryInCloud(story, authUser.uid);
+    } else {
+      await updateStoryInCloud(story);
     }
-    return { ok: true as const };
+    showToast(isNew ? 'Story published' : 'Story saved to cloud');
+  };
+
+  const handleDeleteStory = async (storyId: string) => {
+    await ensureCloudSeededForHost();
+    await deleteStoryInCloud(storyId);
+    showToast('Story removed');
+  };
+
+  const handleSaveSinglePhoto = async (ctx: EditablePhotoContext, updatedPhoto: StoryPhoto) => {
+    if (!authUser) throw new Error('Please sign in as host.');
+    await ensureCloudSeededForHost();
+    if (ctx.sourceType === 'story') {
+      const parent = stories.find((s) => s.id === ctx.parentId);
+      if (!parent) throw new Error('Story not found.');
+      const nextPhotos = parent.photos.map((p) => (p.id === ctx.photo.id ? updatedPhoto : p));
+      await updateStoryInCloud({ ...parent, photos: nextPhotos });
+      if (lightboxState.isOpen && lightboxState.parentId === parent.id) {
+        setLightboxState((prev) => ({ ...prev, photos: nextPhotos }));
+      }
+    } else {
+      const parent = albums.find((a) => a.id === ctx.parentId);
+      if (!parent) throw new Error('Album not found.');
+      const nextPhotos = parent.photos.map((p) => (p.id === ctx.photo.id ? updatedPhoto : p));
+      await updateAlbumInCloud({
+        ...parent,
+        coverUrl: parent.coverUrl === ctx.photo.url ? updatedPhoto.url : parent.coverUrl,
+        photos: nextPhotos,
+      });
+      if (lightboxState.isOpen && lightboxState.parentId === parent.id) {
+        setLightboxState((prev) => ({ ...prev, photos: nextPhotos }));
+      }
+    }
+    showToast('Photograph updated');
+  };
+
+  const handleDeleteSinglePhoto = async (ctx: EditablePhotoContext) => {
+    if (!authUser) throw new Error('Please sign in as host.');
+    await ensureCloudSeededForHost();
+    if (ctx.sourceType === 'story') {
+      const parent = stories.find((s) => s.id === ctx.parentId);
+      if (!parent || parent.photos.length <= 1) {
+        throw new Error('A story must keep at least 1 photograph.');
+      }
+      const nextPhotos = parent.photos.filter((p) => p.id !== ctx.photo.id);
+      await updateStoryInCloud({ ...parent, photos: nextPhotos });
+      setLightboxState((prev) => ({ ...prev, isOpen: false }));
+    } else {
+      const parent = albums.find((a) => a.id === ctx.parentId);
+      if (!parent || parent.photos.length <= 1) {
+        throw new Error('An album must keep at least 1 photograph.');
+      }
+      const nextPhotos = parent.photos.filter((p) => p.id !== ctx.photo.id);
+      const nextCover =
+        parent.coverUrl === ctx.photo.url ? nextPhotos[0].url : parent.coverUrl;
+      await updateAlbumInCloud({ ...parent, coverUrl: nextCover, photos: nextPhotos });
+      setLightboxState((prev) => ({ ...prev, isOpen: false }));
+    }
+    showToast('Photograph removed');
+  };
+
+  const handleSaveSchoolCover = async (coverUrl: string) => {
+    if (!authUser) throw new Error('Please sign in as host.');
+    await ensureCloudSeededForHost();
+    await saveSettingsToCloud({ schoolCoverUrl: coverUrl, themes, seeded: true }, authUser.uid);
+    showToast('School cover updated');
+  };
+
+  const handleAddTheme = async (themeName: string) => {
+    if (!authUser) throw new Error('Please sign in as host.');
+    await ensureCloudSeededForHost();
+    const exists = themes.some((t) => t.toLowerCase() === themeName.toLowerCase());
+    const nextThemes = exists ? themes : [...themes, themeName];
+    await saveSettingsToCloud({ schoolCoverUrl, themes: nextThemes, seeded: true }, authUser.uid);
+    showToast(`Theme “${themeName}” saved`);
+  };
+
+  const handleDeleteTheme = async (themeName: string) => {
+    if (!authUser) throw new Error('Please sign in as host.');
+    await ensureCloudSeededForHost();
+    const nextThemes = themes.filter((t) => t !== themeName);
+    await saveSettingsToCloud({ schoolCoverUrl, themes: nextThemes, seeded: true }, authUser.uid);
+    showToast(`Theme “${themeName}” removed`);
   };
 
   const handleSelectMilestone = (milestone: Milestone) => {
-    setFilters({
-      ...DEFAULT_FILTERS,
-      term: milestone.term,
-      stream: milestone.stream,
-    });
+    setFilters({ ...DEFAULT_FILTERS, term: milestone.term, stream: milestone.stream });
     setActiveNav('home');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSelectValueFromPhilosophy = (value: CharacterValueId) => {
-    setFilters({
-      ...DEFAULT_FILTERS,
-      value,
-    });
+    setFilters({ ...DEFAULT_FILTERS, value });
     setActiveNav('home');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleExploreHighlightInFeed = (hl: StoryHighlight) => {
-    if (hl.term) {
-      setFilters({ ...DEFAULT_FILTERS, term: hl.term });
-    } else if (hl.stream) {
-      setFilters({ ...DEFAULT_FILTERS, stream: hl.stream });
-    } else if (hl.value) {
-      setFilters({ ...DEFAULT_FILTERS, value: hl.value });
-    } else if (hl.searchTag) {
-      setFilters({ ...DEFAULT_FILTERS, search: hl.searchTag });
-    } else {
-      setFilters(DEFAULT_FILTERS);
-    }
+    if (hl.term) setFilters({ ...DEFAULT_FILTERS, term: hl.term });
+    else if (hl.stream) setFilters({ ...DEFAULT_FILTERS, stream: hl.stream });
+    else if (hl.value) setFilters({ ...DEFAULT_FILTERS, value: hl.value });
+    else if (hl.searchTag) setFilters({ ...DEFAULT_FILTERS, search: hl.searchTag });
+    else setFilters(DEFAULT_FILTERS);
     setActiveNav('home');
   };
 
@@ -337,6 +511,16 @@ export default function App() {
       prev.includes(highlightId) ? prev : [...prev, highlightId]
     );
   }, []);
+
+  const canDeleteEditingPhoto = useMemo(() => {
+    if (!editingPhotoCtx) return false;
+    if (editingPhotoCtx.sourceType === 'story') {
+      const parent = stories.find((s) => s.id === editingPhotoCtx.parentId);
+      return Boolean(parent && parent.photos.length > 1);
+    }
+    const parent = albums.find((a) => a.id === editingPhotoCtx.parentId);
+    return Boolean(parent && parent.photos.length > 1);
+  }, [editingPhotoCtx, stories, albums]);
 
   return (
     <div className="min-h-dvh flex flex-col bg-[#FDFBF7] text-[#1B2A49] pb-16 md:pb-0">
@@ -347,79 +531,131 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onOpenAdmin={() => setAdminModalOpen(true)}
-        isAdminAuthenticated={isAdminAuthenticated}
+        isAdminAuthenticated={isHostAdmin}
         pendingCount={pendingCount}
       />
 
-      {isAdminAuthenticated && (
+      {isHostAdmin && (
         <AdminBar
           pendingCount={pendingCount}
+          hostEmail={authUser?.email}
           onOpenQueue={() => setAdminModalOpen(true)}
+          onOpenNewStory={() => {
+            setEditingStory(null);
+            setCreatingStory(true);
+          }}
+          onOpenNewAlbum={() => {
+            setEditingAlbum(null);
+            setCreatingAlbum(true);
+          }}
           onOpenAddTheme={() => setAddThemeOpen(true)}
           onOpenSchoolCover={() => setEditingCoverOpen(true)}
-          onLogout={handleAdminLogout}
+          onLogout={handleSignOut}
         />
       )}
 
+      {toastMessage && (
+        <div
+          role="status"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold shadow-lg whitespace-nowrap"
+        >
+          {toastMessage}
+        </div>
+      )}
+
       <main className="flex-1 min-w-0">
-        {activeNav === 'home' && (
-          <HomeFeedView
-            stories={filteredStories}
-            allStoriesCount={stories.length}
-            albums={albums}
-            milestones={milestones}
-            valuesCount={CHARACTER_VALUES.length}
-            schoolCoverUrl={schoolCoverUrl}
-            availableYears={availableYears}
-            filters={filters}
-            savedIds={savedIds}
-            viewedHighlightIds={viewedHighlightIds}
-            userReactionsMap={userReactionsMap}
-            isAdminAuthenticated={isAdminAuthenticated}
-            onEditSchoolCover={() => setEditingCoverOpen(true)}
-            onEditStory={(story) => setEditingStory(story)}
-            onOpenStoryHighlight={(idx) => setActiveHighlightIndex(idx)}
-            onUpdateFilters={handleUpdateFilters}
-            onResetFilters={handleResetFilters}
-            onNavigate={(nav) => {
-              setActiveNav(nav);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onOpenComposer={(kind) => handleOpenComposer(kind)}
-            onToggleSave={handleToggleSave}
-            onReact={handleReact}
-            onOpenLightbox={(photos, initialIndex, title) =>
-              setLightboxState({ isOpen: true, photos, initialIndex, title })
-            }
-            onSelectAlbum={(album) => setSelectedAlbumId(album.id)}
-            onSelectMilestone={handleSelectMilestone}
-          />
-        )}
+        {!cloudLoaded && stories.length === 0 ? (
+          <div className="max-w-xl mx-auto px-4 py-16 text-center text-sm text-[#1B2A49]/65">
+            Loading school gallery...
+          </div>
+        ) : (
+          <>
+            {activeNav === 'home' && (
+              <HomeFeedView
+                stories={filteredStories}
+                allStoriesCount={stories.length}
+                albums={albums}
+                milestones={milestones}
+                valuesCount={CHARACTER_VALUES.length}
+                schoolCoverUrl={schoolCoverUrl}
+                availableYears={availableYears}
+                filters={filters}
+                savedIds={savedIds}
+                viewedHighlightIds={viewedHighlightIds}
+                userReactionsMap={userReactionsMap}
+                isAdminAuthenticated={isHostAdmin}
+                onEditSchoolCover={() => setEditingCoverOpen(true)}
+                onEditStory={(story) => {
+                  setCreatingStory(false);
+                  setEditingStory(story);
+                }}
+                onEditPhoto={(story, photo) =>
+                  setEditingPhotoCtx({
+                    sourceType: 'story',
+                    parentId: story.id,
+                    parentTitle: story.title,
+                    photo,
+                  })
+                }
+                onOpenStoryHighlight={(idx) => setActiveHighlightIndex(idx)}
+                onUpdateFilters={handleUpdateFilters}
+                onResetFilters={handleResetFilters}
+                onNavigate={(nav) => {
+                  setActiveNav(nav);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onOpenComposer={(kind) => handleOpenComposer(kind)}
+                onToggleSave={handleToggleSave}
+                onReact={handleReact}
+                onOpenLightbox={(photos, initialIndex, title) => {
+                  const ownerStory = stories.find((s) => s.title === title);
+                  setLightboxState({
+                    isOpen: true,
+                    photos,
+                    initialIndex,
+                    title,
+                    sourceType: ownerStory ? 'story' : undefined,
+                    parentId: ownerStory?.id,
+                  });
+                }}
+                onSelectAlbum={(album) => setSelectedAlbumId(album.id)}
+                onSelectMilestone={handleSelectMilestone}
+              />
+            )}
 
-        {activeNav === 'journey' && (
-          <TermJourneyView
-            milestones={milestones}
-            onExploreMilestoneInFeed={handleSelectMilestone}
-          />
-        )}
+            {activeNav === 'journey' && (
+              <TermJourneyView
+                milestones={milestones}
+                onExploreMilestoneInFeed={handleSelectMilestone}
+              />
+            )}
 
-        {activeNav === 'albums' && (
-          <AlbumsView
-            albums={albums}
-            themes={themes}
-            isAdminAuthenticated={isAdminAuthenticated}
-            onSelectAlbum={(album) => setSelectedAlbumId(album.id)}
-            onAddAlbumPictures={(albumId) => handleOpenComposer('album', albumId)}
-            onEditAlbum={(album) => setEditingAlbum(album)}
-            onOpenAddTheme={() => setAddThemeOpen(true)}
-          />
-        )}
+            {activeNav === 'albums' && (
+              <AlbumsView
+                albums={albums}
+                themes={themes}
+                isAdminAuthenticated={isHostAdmin}
+                onSelectAlbum={(album) => setSelectedAlbumId(album.id)}
+                onAddAlbumPictures={(albumId) => handleOpenComposer('album', albumId)}
+                onEditAlbum={(album) => {
+                  setCreatingAlbum(false);
+                  setEditingAlbum(album);
+                }}
+                onNewAlbum={() => {
+                  setEditingAlbum(null);
+                  setCreatingAlbum(true);
+                }}
+                onOpenAddTheme={() => setAddThemeOpen(true)}
+              />
+            )}
 
-        {activeNav === 'philosophy' && (
-          <PhilosophyView
-            schoolCoverUrl={schoolCoverUrl}
-            onSelectValueToFeed={handleSelectValueFromPhilosophy}
-          />
+            {activeNav === 'philosophy' && (
+              <PhilosophyView
+                schoolCoverUrl={schoolCoverUrl}
+                onSelectValueToFeed={handleSelectValueFromPhilosophy}
+              />
+            )}
+          </>
         )}
       </main>
 
@@ -460,73 +696,133 @@ export default function App() {
         initialKind={submissionKind}
         initialAlbumId={submissionAlbumId}
         albums={albums}
+        isSignedIn={Boolean(authUser)}
+        userEmail={authUser?.email || null}
+        onGoogleSignIn={handleGoogleSignIn}
         onClose={() => setSubmissionOpen(false)}
-        onSubmitLocal={handleCreateSubmission}
+        onSubmitCloud={handleSubmitCloud}
       />
 
-      {/* Admin Portal (Sign In & Moderation Queue) */}
+      {/* Host Administration Portal */}
       <AdminModal
         isOpen={adminModalOpen}
-        isAuthenticated={isAdminAuthenticated}
-        needsSetup={!galleryState.adminCredential}
-        signedInAdminId={signedInAdminId}
+        isSignedIn={Boolean(authUser)}
+        userEmail={authUser?.email || null}
+        isHostAdmin={isHostAdmin}
+        isCloudSeeded={isCloudSeeded}
         submissions={submissions}
         stories={stories}
+        albums={albums}
         onClose={() => setAdminModalOpen(false)}
-        onClaimAdmin={handleAdminClaim}
-        onLoginAdmin={handleAdminLogin}
-        onLoggedOut={handleAdminLogout}
+        onGoogleSignIn={handleGoogleSignIn}
+        onSignOut={handleSignOut}
+        onSeedCloud={handleSeedCloud}
         onApproveSubmission={handleApproveSubmission}
         onRejectSubmission={handleRejectSubmission}
+        onEditStory={(story) => {
+          setCreatingStory(false);
+          setEditingStory(story);
+        }}
+        onNewStory={() => {
+          setEditingStory(null);
+          setCreatingStory(true);
+        }}
         onDeleteStory={handleDeleteStory}
+        onEditAlbum={(album) => {
+          setCreatingAlbum(false);
+          setEditingAlbum(album);
+        }}
+        onNewAlbum={() => {
+          setEditingAlbum(null);
+          setCreatingAlbum(true);
+        }}
+        onDeleteAlbum={handleDeleteAlbum}
       />
 
-      {/* Admin Inline Edit Modals */}
+      {/* Host Create / Edit Modals */}
       <EditAlbumModal
         album={editingAlbum}
-        isAuthenticated={isAdminAuthenticated}
+        isCreating={creatingAlbum}
+        isAuthenticated={isHostAdmin}
         themes={themes}
-        onClose={() => setEditingAlbum(null)}
-        onSaveLocal={handleSaveAlbum}
+        onClose={() => {
+          setEditingAlbum(null);
+          setCreatingAlbum(false);
+        }}
+        onSaveCloud={handleSaveAlbum}
+        onDeleteCloud={handleDeleteAlbum}
       />
 
       <EditStoryModal
         story={editingStory}
-        isAuthenticated={isAdminAuthenticated}
-        onClose={() => setEditingStory(null)}
-        onSaveLocal={handleSaveStory}
-        onDeleteLocal={handleDeleteStory}
+        isCreating={creatingStory}
+        albums={albums}
+        isAuthenticated={isHostAdmin}
+        onClose={() => {
+          setEditingStory(null);
+          setCreatingStory(false);
+        }}
+        onSaveCloud={handleSaveStory}
+        onDeleteCloud={handleDeleteStory}
+      />
+
+      <EditPhotoModal
+        context={editingPhotoCtx}
+        isAuthenticated={isHostAdmin}
+        canDelete={canDeleteEditingPhoto}
+        onClose={() => setEditingPhotoCtx(null)}
+        onSave={handleSaveSinglePhoto}
+        onDelete={handleDeleteSinglePhoto}
       />
 
       <EditSchoolCoverModal
         isOpen={editingCoverOpen}
         currentCoverUrl={schoolCoverUrl}
-        isAuthenticated={isAdminAuthenticated}
+        isAuthenticated={isHostAdmin}
         onClose={() => setEditingCoverOpen(false)}
-        onSaveLocal={handleSaveSchoolCover}
+        onSaveCloud={handleSaveSchoolCover}
       />
 
       <AddThemeModal
         isOpen={addThemeOpen}
         themes={themes}
-        isAuthenticated={isAdminAuthenticated}
+        isAuthenticated={isHostAdmin}
         onClose={() => setAddThemeOpen(false)}
-        onAddThemeLocal={handleAddTheme}
+        onAddThemeCloud={handleAddTheme}
+        onDeleteThemeCloud={handleDeleteTheme}
       />
 
       {/* Album Detail & Lightbox & Privacy */}
       <AlbumDetailModal
         album={selectedAlbum}
-        isAdminAuthenticated={isAdminAuthenticated}
+        isAdminAuthenticated={isHostAdmin}
         onClose={() => setSelectedAlbumId(null)}
         onOpenLightbox={(photos, initialIndex, title) =>
-          setLightboxState({ isOpen: true, photos, initialIndex, title })
+          setLightboxState({
+            isOpen: true,
+            photos,
+            initialIndex,
+            title,
+            sourceType: 'album',
+            parentId: selectedAlbum?.id,
+          })
         }
         onAddPicturesToAlbum={(albumId) => {
           setSelectedAlbumId(null);
           handleOpenComposer('album', albumId);
         }}
-        onEditAlbum={(album) => setEditingAlbum(album)}
+        onEditAlbum={(album) => {
+          setCreatingAlbum(false);
+          setEditingAlbum(album);
+        }}
+        onEditPhoto={(album, photo) =>
+          setEditingPhotoCtx({
+            sourceType: 'album',
+            parentId: album.id,
+            parentTitle: album.title,
+            photo,
+          })
+        }
       />
 
       <LightboxModal
@@ -534,6 +830,18 @@ export default function App() {
         photos={lightboxState.photos}
         initialIndex={lightboxState.initialIndex}
         title={lightboxState.title}
+        isAdminAuthenticated={isHostAdmin}
+        onEditPhoto={
+          lightboxState.sourceType && lightboxState.parentId
+            ? (photo) =>
+                setEditingPhotoCtx({
+                  sourceType: lightboxState.sourceType!,
+                  parentId: lightboxState.parentId!,
+                  parentTitle: lightboxState.title,
+                  photo,
+                })
+            : undefined
+        }
         onClose={() => setLightboxState((prev) => ({ ...prev, isOpen: false }))}
       />
 
