@@ -858,7 +858,7 @@ export function EditAlbumModal({
               </span>
               <label className="inline-flex items-center gap-1.5 min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-[#FAF6EE] border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] cursor-pointer hover:bg-[#F3EBD9]">
                 <Plus className="w-3.5 h-3.5" />
-                <span>Upload Photo</span>
+                <span>{uploading ? 'Uploading...' : 'Upload Photo'}</span>
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
@@ -964,6 +964,15 @@ export function EditAlbumModal({
               ))}
             </div>
           </div>
+
+          {error && (
+            <p
+              role="alert"
+              className="px-3.5 py-2.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-medium text-[#991B1B]"
+            >
+              {error}
+            </p>
+          )}
 
           <div className="pt-3 border-t border-[#1B2A49]/10 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5">
             {album && onDeleteCloud ? (
@@ -1563,6 +1572,15 @@ export function EditStoryModal({
               </div>
             ))}
           </div>
+
+          {error && (
+            <p
+              role="alert"
+              className="px-3.5 py-2.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-medium text-[#991B1B]"
+            >
+              {error}
+            </p>
+          )}
 
           <div className="pt-3 border-t border-[#1B2A49]/10 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5">
             {story && onDeleteCloud ? (

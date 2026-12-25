@@ -15,10 +15,11 @@ import type {
 export const BP_LIMITS = {
   ID_PATTERN: /^[a-zA-Z0-9_\-]+$/,
   OPTIONAL_ID_PATTERN: /^[a-zA-Z0-9_\-]*$/,
-  URL_PATTERN: /^(\/src\/assets\/|https?:\/\/).+$/,
+  URL_PATTERN: /^(\/src\/assets\/.+|https?:\/\/.+|media:\/\/[a-zA-Z0-9_\-]+)$/,
   ISO_DATE_PATTERN: /^\d{4}-\d{2}-\d{2}$/,
   ID_MAX: 128,
   URL_MAX: 1000,
+  MEDIA_DATA_URL_MAX: 450000,
   TITLE_MAX: 120,
   CAPTION_MAX: 400,
   EVIDENCE_MAX: 400,
@@ -94,6 +95,15 @@ export function isSafeCloudUrl(url: string): boolean {
     trimmed.length <= BP_LIMITS.URL_MAX &&
     BP_LIMITS.URL_PATTERN.test(trimmed)
   );
+}
+
+export function isMediaRef(url: string): boolean {
+  return typeof url === 'string' && /^media:\/\/[a-zA-Z0-9_\-]+$/.test(url.trim());
+}
+
+export function extractMediaId(url: string): string | null {
+  if (!isMediaRef(url)) return null;
+  return url.trim().slice('media://'.length);
 }
 
 export function sanitizeCloudPhotos<

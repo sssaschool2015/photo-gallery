@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   CheckCircle2,
@@ -85,6 +85,7 @@ export function SubmissionModal({
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -154,7 +155,8 @@ export function SubmissionModal({
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
     if (!authUser) {
-      setFormError('Please sign in with Google below before uploading photos.');
+      setFormError('Please sign in with Google at the top of this form before uploading photos.');
+      scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       e.target.value = '';
       return;
     }
@@ -234,7 +236,8 @@ export function SubmissionModal({
     setFormError(null);
 
     if (!authUser || !isVerifiedUser) {
-      setFormError('Please sign in with a verified Google account to send your request to the school host.');
+      setFormError('Please tap Continue with Google at the top of this form to send your request.');
+      scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -252,6 +255,8 @@ export function SubmissionModal({
 
     if (!validation.valid) {
       setErrors(validation.errors as Record<string, string>);
+      const firstErr = Object.values(validation.errors).find(Boolean);
+      setFormError(firstErr || 'Please check the highlighted fields above before submitting.');
       return;
     }
 
@@ -329,7 +334,7 @@ export function SubmissionModal({
           </div>
         </div>
 
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-5">
+        <div ref={scrollRef} className="p-4 sm:p-6 overflow-y-auto space-y-5">
           {submittedSuccess ? (
             <div className="py-6 sm:py-8 text-center space-y-4">
               <div className="w-12 h-12 rounded-full bg-[#CCFBF1] text-[#0F766E] flex items-center justify-center mx-auto">
@@ -629,11 +634,25 @@ export function SubmissionModal({
               <div className="space-y-2.5 pt-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[#1B2A49]">Photographs ({photos.length}/10) *</span>
-                  <label className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg bg-[#FAF6EE] border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] cursor-pointer hover:bg-[#F3EBD9]">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>{uploading ? 'Uploading...' : 'Upload Photos'}</span>
-                    <input type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={uploading} onChange={handleFileChange} className="sr-only" />
-                  </label>
+                  {!authUser ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormError('Please tap Continue with Google at the top of this form to upload photos from your device.');
+                        scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg bg-[#FAF6EE] border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] hover:bg-[#F3EBD9]"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload Photos</span>
+                    </button>
+                  ) : (
+                    <label className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg bg-[#FAF6EE] border border-[#1B2A49]/15 text-xs font-semibold text-[#1B2A49] cursor-pointer hover:bg-[#F3EBD9]">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{uploading ? 'Uploading...' : 'Upload Photos'}</span>
+                      <input type="file" accept="image/png,image/jpeg,image/webp,image/*" multiple disabled={uploading} onChange={handleFileChange} className="sr-only" />
+                    </label>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -688,6 +707,12 @@ export function SubmissionModal({
                 {errors.photos && <p className="text-[11px] text-[#B91C1C]">{errors.photos}</p>}
               </div>
 
+              {formError && (
+                <p role="alert" className="px-3.5 py-2.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-medium text-[#991B1B]">
+                  {formError}
+                </p>
+              )}
+
               <div className="pt-3 border-t border-[#1B2A49]/10 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
@@ -698,7 +723,7 @@ export function SubmissionModal({
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting || uploading || !authUser || !isVerifiedUser}
+                  disabled={submitting || uploading}
                   className="flex-1 sm:flex-none min-h-[44px] sm:min-h-0 px-5 py-2 rounded-xl bg-[#1B2A49] text-white text-xs font-semibold hover:bg-[#273B63] disabled:opacity-50"
                 >
                   {submitting ? 'Sending...' : 'Send for Host Approval'}

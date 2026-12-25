@@ -8,7 +8,7 @@
         "schoolCoverUrl": {
           "type": "string",
           "maxLength": 1000,
-          "pattern": "^(/src/assets/|https?://).+$",
+          "pattern": "^(/src/assets/.+|https?://.+|media://[a-zA-Z0-9_\\-]+)$",
           "description": "Safe URL for the school campus cover photograph."
         },
         "themes": {
@@ -180,7 +180,7 @@
         "coverUrl": {
           "type": "string",
           "maxLength": 1000,
-          "pattern": "^(/src/assets/|https?://).+$"
+          "pattern": "^(/src/assets/.+|https?://.+|media://[a-zA-Z0-9_\\-]+)$"
         },
         "photos": {
           "type": "array",
@@ -287,6 +287,48 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Compressed uploaded photograph stored separately from story/album feed documents and referenced via media://<id>.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 450000,
+          "pattern": "^data:image/(jpeg|png|webp);base64,.+"
+        },
+        "contentType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/png", "image/webp"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "pending"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "dataUrl",
+        "contentType",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -309,6 +351,10 @@
     "/submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/PendingSubmission" },
       "description": "Pending parent/teacher submissions containing PII (contact). Admin read/update/delete, verified-user create with authorUid == auth.uid and status == 'pending'."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Compressed uploaded image blobs referenced by media://<id>. Public get when visibility == 'public', owner/admin get when pending, admin update to publish, list disabled."
     }
   }
 }

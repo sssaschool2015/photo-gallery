@@ -22,7 +22,6 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import {
   DEFAULT_THEMES,
   INITIAL_ALBUMS,
@@ -35,7 +34,6 @@ import {
   auth,
   db,
   handleFirestoreError,
-  storage,
   testConnection,
 } from '../firebase';
 import {
@@ -53,15 +51,17 @@ import type {
   StoryPhoto,
 } from '../types/gallery';
 import {
+  BP_LIMITS,
   buildAlbumDocument,
   buildStoryDocument,
   buildSubmissionDocument,
   clampReactionMap,
+  extractMediaId,
+  isMediaRef,
   isSafeCloudUrl,
   sanitizeCloudPhotos,
   sanitizeFirestoreId,
   sanitizeThemesList,
-  BP_LIMITS,
 } from '../utils/firestorePayloads';
 import { convertSubmissionToStory } from '../utils/galleryLogic';
 
@@ -229,77 +229,152 @@ export async function checkIsHostAdmin(user: User | null): Promise<boolean> {
   }
 }
 
-/* ---------- Storage Image Upload (Compressed JPEG) ---------- */
+/* ---------- Cloud Media Upload & Cache (Dedicated Firestore /media Collection) ---------- */
 
-async function compressFileToJpegBlob(file: File, maxWidth = 1280, quality = 0.82): Promise<Blob> {
+const mediaCache = new Map<string, string>();
+const mediaInFlight = new Map<string, Promise<string | null>>();
+
+export function getCachedMediaUrl(url: string): string | null {
+  const id = extractMediaId(url);
+  if (!id) return url;
+  return mediaCache.get(id) ?? null;
+}
+
+export function cacheMediaDataUrl(id: string, dataUrl: string): void {
+  if (id && dataUrl) {
+    mediaCache.set(id, dataUrl);
+  }
+}
+
+export async function resolveMediaUrl(url: string): Promise<string | null> {
+  const id = extractMediaId(url);
+  if (!id) return url;
+  const cached = mediaCache.get(id);
+  if (cached) return cached;
+  const pending = mediaInFlight.get(id);
+  if (pending) return pending;
+
+  const task = (async () => {
+    try {
+      const snap = await getDoc(doc(db, 'media', id));
+      if (!snap.exists()) return null;
+      const dataUrl = snap.data().dataUrl;
+      if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+        mediaCache.set(id, dataUrl);
+        return dataUrl;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      mediaInFlight.delete(id);
+    }
+  })();
+
+  mediaInFlight.set(id, task);
+  return task;
+}
+
+function loadImageElementFromFile(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Could not read the selected image file.'));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => resolve(file);
-      img.onload = () => {
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const width = Math.max(1, Math.round(img.width * scale));
-        const height = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(file);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        canvas.toBlob(
-          (blob) => {
-            if (blob) resolve(blob);
-            else resolve(file);
-          },
-          'image/jpeg',
-          quality
-        );
-      };
+      img.onerror = () => reject(new Error('Unsupported image format. Please choose a JPG, PNG, or WebP photo.'));
+      img.onload = () => resolve(img);
       img.src = String(reader.result || '');
     };
     reader.readAsDataURL(file);
   });
 }
 
+async function compressFileToJpegDataUrl(file: File): Promise<string> {
+  const img = await loadImageElementFromFile(file);
+  const attempts = [
+    { maxWidth: 960, quality: 0.78 },
+    { maxWidth: 960, quality: 0.64 },
+    { maxWidth: 760, quality: 0.58 },
+    { maxWidth: 600, quality: 0.50 },
+    { maxWidth: 480, quality: 0.44 },
+  ];
+  const safeMaxChars = BP_LIMITS.MEDIA_DATA_URL_MAX - 10000;
+
+  let best = '';
+  for (const step of attempts) {
+    const scale = img.width > step.maxWidth ? step.maxWidth / img.width : 1;
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Image compression is not available in this browser.');
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    const dataUrl = canvas.toDataURL('image/jpeg', step.quality);
+    best = dataUrl;
+    if (dataUrl.length <= safeMaxChars) {
+      return dataUrl;
+    }
+  }
+  if (best.length > BP_LIMITS.MEDIA_DATA_URL_MAX) {
+    throw new Error('This photo is too detailed to upload. Please try a smaller or cropped image.');
+  }
+  return best;
+}
+
 export async function uploadGalleryImage(
   file: File,
   folder: 'stories' | 'albums' | 'covers' | 'submissions'
 ): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
-  if (!auth.currentUser) {
-    return { ok: false, error: 'Please sign in before uploading images.' };
+  const user = auth.currentUser;
+  if (!user) {
+    return { ok: false, error: 'Please sign in with Google before uploading photos.' };
   }
-  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
-  if (!allowedTypes.includes(file.type)) {
+  if (!user.emailVerified) {
+    return { ok: false, error: 'Please verify your email address before uploading photos.' };
+  }
+  const hasImageMime = file.type.startsWith('image/');
+  const hasImageExt = /\.(jpe?g|png|webp|gif|bmp|heic|avif)$/i.test(file.name);
+  if (!hasImageMime && !hasImageExt) {
     return { ok: false, error: 'Please choose a JPG, PNG, or WebP image file.' };
   }
-  if (file.size > 15 * 1024 * 1024) {
-    return { ok: false, error: 'Please choose an image smaller than 15 MB.' };
+  if (file.size > 20 * 1024 * 1024) {
+    return { ok: false, error: 'Please choose an image smaller than 20 MB.' };
   }
   try {
-    const blob = await compressFileToJpegBlob(file);
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const storageRef = ref(storage, `gallery/${folder}/${auth.currentUser.uid}/${id}.jpg`);
-    await uploadBytes(storageRef, blob, { contentType: 'image/jpeg' });
-    const url = await getDownloadURL(storageRef);
-    return { ok: true, url };
+    const dataUrl = await compressFileToJpegDataUrl(file);
+    const id = sanitizeFirestoreId(
+      `img-${folder}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      'img'
+    );
+    const visibility = folder === 'submissions' ? 'pending' : 'public';
+    await setDoc(doc(db, 'media', id), {
+      id,
+      ownerUid: sanitizeFirestoreId(user.uid, 'user'),
+      dataUrl,
+      contentType: 'image/jpeg',
+      visibility,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    cacheMediaDataUrl(id, dataUrl);
+    return { ok: true, url: `media://${id}` };
   } catch (err) {
-    const code = (err as { code?: string })?.code || '';
-    if (code.includes('storage/unauthorized') || code.includes('storage/bucket-not-found')) {
+    const rawMsg = err instanceof Error ? err.message : '';
+    if (rawMsg.includes('permission') || rawMsg.includes('PERMISSION_DENIED')) {
       return {
         ok: false,
-        error:
-          'Cloud Storage is not enabled on this Firebase project yet. Enable Storage in Firebase Console or paste a direct https:// image URL instead.',
+        error: 'Upload was blocked by permissions. Make sure you are signed in with the right Google account.',
       };
     }
     return {
       ok: false,
-      error:
-        'Image upload failed. You can paste a direct https:// image URL or pick from the campus library.',
+      error: rawMsg || 'Image upload failed. Please try another photo or paste an https:// URL.',
     };
   }
 }
@@ -688,6 +763,22 @@ export async function approveSubmissionInCloud(
       status: 'approved',
       updatedAt: serverTimestamp(),
     });
+    // Promote any uploaded pending media assets to public visibility atomically on approval
+    for (const p of sub.photos) {
+      if (isMediaRef(p.url)) {
+        const mediaId = extractMediaId(p.url);
+        if (mediaId) {
+          const mediaRef = doc(db, 'media', mediaId);
+          const mediaSnap = await getDoc(mediaRef);
+          if (mediaSnap.exists() && mediaSnap.data().visibility === 'pending') {
+            batch.update(mediaRef, {
+              visibility: 'public',
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+    }
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, subPath);

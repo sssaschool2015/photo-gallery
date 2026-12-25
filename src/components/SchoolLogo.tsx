@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ImageOff } from 'lucide-react';
 import { SCHOOL_INFO } from '../data/schoolData';
+import { getCachedMediaUrl, resolveMediaUrl } from '../services/galleryService';
+import { isMediaRef } from '../utils/firestorePayloads';
 
 interface SchoolLogoProps {
   className?: string;
@@ -84,12 +86,49 @@ export function SafeImage({
   fallbackLabel,
 }: SafeImageProps) {
   const [errored, setErrored] = useState(false);
+  const [resolvedSrc, setResolvedSrc] = useState<string | null>(() => {
+    if (!src) return null;
+    return isMediaRef(src) ? getCachedMediaUrl(src) : src;
+  });
 
   useEffect(() => {
+    let cancelled = false;
     setErrored(false);
+    if (!src) {
+      setResolvedSrc(null);
+      return;
+    }
+    if (!isMediaRef(src)) {
+      setResolvedSrc(src);
+      return;
+    }
+    const cached = getCachedMediaUrl(src);
+    if (cached) {
+      setResolvedSrc(cached);
+      return;
+    }
+    setResolvedSrc(null);
+    resolveMediaUrl(src).then((dataUrl) => {
+      if (cancelled) return;
+      if (dataUrl) setResolvedSrc(dataUrl);
+      else setErrored(true);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [src]);
 
-  if (errored || !src) {
+  if (isMediaRef(src) && !resolvedSrc && !errored) {
+    return (
+      <div
+        className={`bg-[#EAE1D2]/70 animate-pulse ${className}`}
+        role="img"
+        aria-label={alt}
+      />
+    );
+  }
+
+  if (errored || !resolvedSrc) {
     return (
       <div
         className={`flex flex-col items-center justify-center bg-gradient-to-br from-[#F7F2E8] to-[#EAE1D2] text-[#1B2A49]/60 p-4 text-center ${className}`}
@@ -106,7 +145,7 @@ export function SafeImage({
 
   return (
     <img
-      src={src}
+      src={resolvedSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setErrored(true)}

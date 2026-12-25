@@ -22,9 +22,12 @@ test('ID poisoning guard rejects oversized, path-traversal, and special-char IDs
   assert.equal(isValidFirestoreId('bad id with spaces'), false);
 });
 
-test('URL safety guard rejects javascript:, data:, and oversized URLs', () => {
+test('URL safety guard accepts campus assets, https, and safe media:// pointers while rejecting javascript:, data:, and oversized URLs', () => {
   assert.equal(isSafeCloudUrl('/src/assets/images/campus_courtyard_banyan_1796551802323.jpg'), true);
   assert.equal(isSafeCloudUrl('https://firebasestorage.googleapis.com/v0/b/test/o/a.jpg'), true);
+  assert.equal(isSafeCloudUrl('media://img-stories-123_abc'), true);
+  assert.equal(isSafeCloudUrl('media://../bad/path'), false);
+  assert.equal(isSafeCloudUrl('media://'), false);
   assert.equal(isSafeCloudUrl('javascript:alert(1)'), false);
   assert.equal(isSafeCloudUrl('data:image/png;base64,iVBORw0KGgo='), false);
   assert.equal(isSafeCloudUrl('https://example.com/' + 'x'.repeat(1200)), false);

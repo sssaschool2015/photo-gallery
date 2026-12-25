@@ -47,7 +47,7 @@ service cloud.firestore {
       return url is string
         && url.size() >= 1
         && url.size() <= 1000
-        && url.matches('^(/src/assets/|https?://).+$');
+        && url.matches('^(/src/assets/.+|https?://.+|media://[a-zA-Z0-9_\\-]+)$');
     }
 
     function isValidTerm(term) {
@@ -118,6 +118,21 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && data.role is string && data.role in ['host', 'admin']
         && data.addedAt is timestamp;
+    }
+
+    function isValidMedia(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'dataUrl', 'contentType', 'visibility', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'dataUrl', 'contentType', 'visibility', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 30
+        && data.dataUrl.size() <= 450000
+        && data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,.+')
+        && data.contentType is string && data.contentType in ['image/jpeg', 'image/png', 'image/webp']
+        && data.visibility is string && data.visibility in ['public', 'pending']
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
     }
 
     function isValidStory(data) {
@@ -326,6 +341,29 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
         && isAdmin();
       allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // ---------- Uploaded Media Assets (Public Showcase vs Pending Review Isolation) ----------
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId)
+        && (existing().visibility == 'public' || isOwner(existing().ownerUid) || isAdmin());
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidId(mediaId)
+        && isValidMedia(incoming())
+        && incoming().id == mediaId
+        && incoming().ownerUid == request.auth.uid
+        && (incoming().visibility == 'pending' || isAdmin())
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(mediaId)
+        && isValidMedia(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().dataUrl == existing().dataUrl
+        && incoming().contentType == existing().contentType
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'updatedAt'])
+        && isAdmin();
+      allow delete: if isValidId(mediaId) && (isAdmin() || isOwner(existing().ownerUid));
     }
   }
 }
